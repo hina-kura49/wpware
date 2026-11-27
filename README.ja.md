@@ -174,7 +174,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: hina-kura49/wpware@v0.1.0
+      - uses: hina-kura49/wpware@v0.1.1
         with:
           path: public_html   # wp-includes/ があるフォルダ
           fail-on: high       # info | low | medium | high | critical
