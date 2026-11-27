@@ -95,6 +95,7 @@ enum Expect<'a> {
 }
 
 pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
+    let shown_root = root.display().to_string();
     let root = root
         .canonicalize()
         .map_err(|e| anyhow::anyhow!("フォルダ {} を開けません: {e}", root.display()))?;
@@ -330,7 +331,7 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
     Ok(Report {
         tool: "wpware",
         version: env!("CARGO_PKG_VERSION"),
-        root: root.display().to_string(),
+        root: shown_root,
         wordpress: core.map(|c| WordPressInfo {
             version: c.version,
             locale: c.locale,
@@ -441,7 +442,7 @@ fn content_checks(
             if let Some(h) = &worst_hidden {
                 f.severity = f.severity.max(h.severity);
                 f.reason
-                    .push_str(&format!(" ほどいた中身は「{}」にあたります。", h.title));
+                    .push_str(&format!("ほどいた中身は「{}」にあたります。", h.title));
             }
             f.deobfuscated = Some(unwrapped);
         }
@@ -454,7 +455,7 @@ fn content_checks(
                 unwrapped.layers.join(" → ")
             );
             if let Some(h) = &worst_hidden {
-                reason.push_str(&format!(" ほどいた中身は「{}」にあたります。", h.title));
+                reason.push_str(&format!("ほどいた中身は「{}」にあたります。", h.title));
             }
             findings.push(Finding {
                 rule_id: "deobf.layers".into(),

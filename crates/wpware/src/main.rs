@@ -113,7 +113,13 @@ fn run(args: ScanArgs) -> anyhow::Result<u8> {
     } else if args.sarif {
         output::sarif(&report)
     } else {
-        output::human(&report, args.show.into())
+        {
+            use std::io::IsTerminal as _;
+            let color = args.output.is_none()
+                && std::io::stdout().is_terminal()
+                && std::env::var_os("NO_COLOR").is_none();
+            output::human(&report, args.show.into(), color)
+        }
     };
     match &args.output {
         Some(p) => {

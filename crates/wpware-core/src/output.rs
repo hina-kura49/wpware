@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 /// Human-readable Japanese report. Findings below `min` are only counted.
-pub fn human(r: &Report, min: Severity) -> String {
+pub fn human(r: &Report, min: Severity, color: bool) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "WPware {} — {}", r.version, r.root);
     match &r.wordpress {
@@ -27,30 +27,53 @@ pub fn human(r: &Report, min: Severity) -> String {
     if shown.is_empty() {
         s.push_str("怪しいファイルは見つかりませんでした。\n");
     }
+    // Group by file, keeping the order of the most severe finding of each file.
+    let mut groups: Vec<(&str, Vec<&crate::finding::Finding>)> = Vec::new();
     for f in &shown {
-        let loc = match f.line {
-            Some(l) => format!("{}:{l}", f.path),
-            None => f.path.clone(),
-        };
-        let _ = writeln!(s, "[{}] {loc}", f.severity.label_ja());
-        let _ = writeln!(s, "  {}", f.title);
-        if !f.reason.is_empty() {
-            let _ = writeln!(s, "  理由: {}", f.reason);
+        match groups.iter_mut().find(|(p, _)| *p == f.path) {
+            Some((_, v)) => v.push(f),
+            None => groups.push((&f.path, vec![f])),
         }
-        if let Some(u) = &f.deobfuscated {
-            let _ = writeln!(
-                s,
-                "  ほどいた中身: {} 段の難読化（{}）をほどくと、次のコードになります{}",
-                u.layers.len(),
-                u.layers.join(" → "),
-                u.sink
-                    .as_deref()
-                    .map_or(String::new(), |k| format!("（{k} で実行される形）")),
-            );
-            let _ = writeln!(s, "    {}", u.excerpt);
+    }
+    for (path, items) in &groups {
+        let top = items[0];
+        let _ = writeln!(
+            s,
+            "{} {}",
+            badge(top.severity, color),
+            paint(path, "1", color)
+        );
+        for f in items {
+            let line = f.line.map_or(String::new(), |l| format!("（{l} 行目）"));
+            let sev = if items.len() > 1 {
+                format!(" [{}]", f.severity.label_ja())
+            } else {
+                String::new()
+            };
+            let _ = writeln!(s, "  ● {}{line}{sev}", paint(&f.title, "1", color));
+            if !f.reason.is_empty() {
+                let _ = writeln!(s, "    {}", f.reason);
+            }
+            if let Some(u) = &f.deobfuscated {
+                let _ = writeln!(
+                    s,
+                    "    ほどいた中身: {} 段の難読化（{}）をほどくと{}:",
+                    u.layers.len(),
+                    u.layers.join(" → "),
+                    u.sink.as_deref().map_or(String::new(), |k| format!(
+                        "、{k} で実行される次のコードになります"
+                    )),
+                );
+                let _ = writeln!(s, "      {}", paint(&u.excerpt, "32", color));
+            }
+            let _ = writeln!(s, "    {}", paint(&format!("({})", f.rule_id), "2", color));
         }
-        let _ = writeln!(s, "  次にすること: {}", f.next_step);
-        let _ = writeln!(s, "  （{}）", f.rule_id);
+        let _ = writeln!(
+            s,
+            "  {} {}",
+            paint("→ 次にすること:", "36", color),
+            top.next_step
+        );
         s.push('\n');
     }
 
@@ -79,7 +102,7 @@ pub fn human(r: &Report, min: Severity) -> String {
     if hidden > 0 {
         let _ = writeln!(
             s,
-            "（{hidden} 件は深刻度が低いので省きました。--show info で表示できます）"
+            "（{hidden} 件は --show で指定した深刻度より低いので省きました。--show info ですべて表示できます）"
         );
     }
     for n in &r.notes {
@@ -104,6 +127,26 @@ pub fn human(r: &Report, min: Severity) -> String {
         );
     }
     s
+}
+
+fn paint(text: &str, code: &str, color: bool) -> String {
+    if color {
+        format!("\x1b[{code}m{text}\x1b[0m")
+    } else {
+        text.to_owned()
+    }
+}
+
+fn badge(sev: Severity, color: bool) -> String {
+    let label = format!("[{}]", sev.label_ja());
+    let code = match sev {
+        Severity::Critical => "1;97;41",
+        Severity::High => "1;31",
+        Severity::Medium => "1;33",
+        Severity::Low => "36",
+        Severity::Info => "2",
+    };
+    paint(&label, code, color)
 }
 
 pub fn json(r: &Report) -> String {

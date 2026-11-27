@@ -1,166 +1,298 @@
+<div align="center">
+
+<img src="docs/logo.svg" width="96" height="96" alt="WPware logo">
+
 # WPware
 
-[English](README.en.md)
+**Find what was planted in your WordPress, without running a single line of it.**
 
-WordPress のサイトに仕込まれた **Web シェル・バックドア（裏口）・改ざん** を見つけるコマンドです。Rust で書かれています。
-サーバーの WordPress のフォルダを指定して動かすと、怪しいファイルを **日本語で** 一覧にし、それぞれに「深刻度・場所・理由・次にすること」を付けて出します。
+[![CI](https://github.com/hina-kura49/wpware/actions/workflows/ci.yml/badge.svg)](https://github.com/hina-kura49/wpware/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hina-kura49/wpware?sort=semver)](https://github.com/hina-kura49/wpware/releases)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+[![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)](https://www.rust-lang.org)
 
-- **ファイルは読むだけ** です。消す・書き換える・動かすことはしません。
-- **PHP は決して実行しません。** 難読化をほどくときも、文字列の変換だけで行います。
-- 外と通信するのは、wordpress.org から公式のチェックサムを取るときだけです（`--offline` を付ければ通信しません）。
+English · [日本語](README.ja.md)
 
-```
-$ wpware scan /var/www/html
-WPware 0.1.0 — /var/www/html
-WordPress 7.1.5（ja）
-ファイル 19622 件を調べました（うち 17139 件は公式のファイルと一致したので、中身の検査を省きました）
+</div>
 
-[重大] wp-content/uploads/2024/01/cache.ico
-  復号した文字列をそのまま実行
-  理由: eval / assert などの「文字列をコードとして動かす」関数に、base64_decode・gzinflate・str_rot13 などで戻した文字列が渡っています。…
-  ほどいた中身: 3 段の難読化（str_rot13 → gzinflate → base64_decode）をほどくと、次のコードになります（eval で実行される形）
-    system($_POST['c']);
-  次にすること: Web シェル・裏口の可能性が高いです。ファイルを消す前に、サイトの丸ごとのバックアップとアクセスの記録を保存し、専門家に相談してください。
+WPware is a single-binary scanner for **web shells, backdoors and tampering** in WordPress sites.
+Point it at a WordPress folder. It checks every file against the official wordpress.org checksums, runs YARA rules over the rest, and **statically unwraps layered obfuscation**, so you can see what the hidden code actually does.
 
-[高] wp-includes/load.php
-  WordPress 本体のファイルが書き換えられている
-  …
-まとめ: 重大 1 / 高 3 / 中 0 / 低 0 / 参考 0
-```
+<p align="center">
+  <img src="docs/demo.gif" alt="wpware scan finds a web shell hidden in an .ico file and unwraps three layers of obfuscation" width="900">
+</p>
 
-## 入れ方
+> The text report is written in Japanese for site owners in Japan.
+> `--json` and `--sarif` give the same results in a machine-readable form.
 
-[Releases](https://github.com/hina-kura49/wpware/releases) から、使う OS のファイルを取ってきて展開します。`SHA256SUMS` で、壊れていないか・すり替えられていないかを確かめられます。
+## Why WPware
+
+When a WordPress site is compromised, the first question is *"which files did they touch?"*. The usual answers are a plugin that runs inside the infected site, a PHP script you upload to the server, or a commercial service. WPware takes a different approach:
+
+| | |
+|---|---|
+| **Read-only, by design** | WPware never writes, moves or deletes files, and it never executes PHP. Obfuscation is unwrapped with pure string transformations reimplemented in Rust. |
+| **Checksums first** | Every file that matches the official wordpress.org checksum is set aside. What remains is what changed. That is why WPware stays quiet on a clean site. A scan of stock WordPress 7.1.5 (ja) with five popular plugins found **0 false positives in 19,621 files**. |
+| **Shows the payload** | WPware does not just say "obfuscated code". It undoes `base64_decode` → `gzinflate` → `str_rot13` → … and prints the decoded code: `system($_POST['c']);`. |
+| **Fits automation** | It is one static binary with no PHP, Python or database needed. Exit codes reflect severity, SARIF output works with GitHub code scanning, and a ready-made GitHub Action is included. |
+| **Permissive license** | MIT or Apache-2.0. The detection rules were written from scratch for this project. |
+
+## Quick start
 
 ```sh
+# 1. Download a binary for your OS from Releases, then verify it
 sha256sum -c SHA256SUMS --ignore-missing
+
+# 2. Scan a site
+wpware scan /var/www/html
+
+# 3. Use the exit code in scripts: 0 clean · 2 low/medium · 3 high · 4 critical
+wpware scan /var/www/html --fail-on high || echo "look at this site"
 ```
 
-Rust がある環境なら、ソースから作ることもできます。
+To build from source instead (Rust 1.95 or later):
 
 ```sh
 cargo install --git https://github.com/hina-kura49/wpware wpware
 ```
 
-## 使い方
+## How it works
 
-```sh
-wpware scan <WordPress のフォルダ>            # 日本語の結果
-wpware scan <フォルダ> --json -o result.json  # JSON
-wpware scan <フォルダ> --sarif -o wpware.sarif # SARIF（GitHub のコードスキャンに渡せる形式）
-wpware scan <フォルダ> --offline               # 通信しない（保存してあるチェックサムだけで照合）
+```mermaid
+flowchart LR
+    A[Walk the folder<br/>no symlinks · size cap] --> B{Official<br/>checksum?}
+    B -- matches --> OK[Set aside<br/>as official]
+    B -- differs / unknown --> C[Location checks<br/>uploads · .htaccess · names]
+    C --> D[YARA-X rules]
+    D --> E[Heuristics<br/>entropy · long lines]
+    E --> F[Unwrap obfuscation<br/>no execution]
+    F -->|decoded code| D
+    F --> R[Report<br/>text · JSON · SARIF]
 ```
 
-| オプション | 意味 |
+1. **Integrity.** WPware reads the version and locale from `wp-includes/version.php`, as plain text, and fetches the matching checksums from `api.wordpress.org`. Plugins hosted on wordpress.org are verified against the checksums for their exact version. Checksums are cached on disk, so later scans can run with `--offline`.
+2. **Location.** It checks where files live and what they are named: PHP in `uploads`, images that contain PHP, `.htaccess` tricks, `mu-plugins`, names that imitate core files.
+3. **Signatures.** [YARA-X](https://github.com/VirusTotal/yara-x) rules look for the shapes web shells take. The rules are built into the binary. Add your own with `--rules`.
+4. **Heuristics.** It looks for statistical signs of packed code: very long lines, high entropy, and long runs with no word break.
+5. **Deobfuscation.** Calls such as `base64_decode('…')` on string literals are evaluated in Rust, layer by layer. The decoded text goes through the rules again, so the report can say *what* the hidden code does.
+
+## What it detects
+
+| ID | Severity | What |
+|---|---|---|
+| `core.modified` | high | A WordPress core file differs from the official one. |
+| `core.unknown_file` | high | A file in `wp-admin/`, `wp-includes/` or the root `wp-*` files that is not part of WordPress. |
+| `core.missing` | info | An official core file is missing. |
+| `plugin.modified` | high | A wordpress.org plugin file differs from the release with the same version. |
+| `plugin.unknown_file` | medium | A PHP file that is not part of that plugin release. |
+| `yara.eval_of_decoded_string` | critical | `eval` / `assert` / `create_function` applied to a decoded string. |
+| `yara.request_to_command` | critical | Request data passed straight into `system`, `exec`, `passthru`, `shell_exec`, `popen` or `proc_open`. |
+| `yara.request_to_eval` | critical | Request data passed straight into `eval` or `assert`. |
+| `yara.request_as_function_name` | critical | Request data used as a function name: `$_GET['f']($_GET['a'])`. |
+| `yara.auth_bypass_backdoor` | critical | Request-triggered `wp_set_auth_cookie`, or creation of an administrator account. |
+| `yara.preg_replace_eval_modifier` | critical | `preg_replace` with the `/e` modifier. |
+| `yara.variable_function_from_request` | high | Request data stored in a variable that is then called as a function. |
+| `yara.decode_chain` | high | Two or more decoders nested together. |
+| `yara.file_manager_shell` | high | Request-controlled file writes or upload moves. |
+| `yara.php_in_image` | high | PHP code inside a PNG, JPEG, GIF or ICO file. |
+| `yara.known_shell_marker` | high | Strings that public write-ups associate with well-known web shells. |
+| `yara.char_obfuscated_function` | medium | Function names assembled with `chr()` calls or `\x` escapes. |
+| `location.php_in_uploads` | high | A PHP file under `wp-content/uploads`. |
+| `location.php_code_in_uploads` | high | A non-PHP file under `uploads` that contains PHP code. |
+| `location.php_disguised_as_image` | high | A file with an image extension whose content is PHP. |
+| `location.lookalike_name` | high | A name that imitates a core file, such as `wp-c0nfig.php`. |
+| `location.double_extension` | medium | A double extension, such as `shell.php.jpg`. |
+| `location.mu_plugin` | low | A file in `mu-plugins`. These always run and cannot be disabled from the dashboard. |
+| `config.image_as_php` | critical | `AddHandler` / `AddType` / `SetHandler` that runs image files as PHP. |
+| `config.auto_prepend_file` | high | `auto_prepend_file` / `auto_append_file` in `.htaccess`, `.user.ini` or `php.ini`. |
+| `config.conditional_redirect` | high | A redirect to another site that only applies to search-engine referrers or mobile user agents. |
+| `heuristic.obfuscation` | low–medium | High entropy, very long lines or long unbroken strings. |
+| `deobf.layers` | medium–critical | Hidden code that the deobfuscator could unwrap. |
+
+## Usage
+
+```text
+wpware scan [OPTIONS] <PATH>
+```
+
+| Option | Description |
 |---|---|
-| `--json` / `--sarif` | 結果の形式を変える（指定しなければ日本語の文章） |
-| `-o, --output <FILE>` | 結果をファイルに書く |
-| `--offline` | 通信しない。チェックサムが手元に無いものは照合を飛ばし、そのことを結果に書く |
-| `--no-checksums` | 公式のファイルとの照合をしない |
-| `--cache-dir <DIR>` | チェックサムの保存先（既定は `~/.cache/wpware`、macOS は `~/Library/Caches/wpware`） |
-| `--rules <FILE>` | 自分の YARA のルールを足す（何度でも指定できる） |
-| `--max-size <BYTES>` | これより大きいファイルは読まない（既定は 16 MiB。読まなかったファイルは結果に書く） |
-| `--fail-on <LEVEL>` | この深刻度以上が見つかったら 0 以外で終わる（既定は `low`） |
-| `--show <LEVEL>` | 日本語の結果に出す深刻度の下限（既定は `low`。`info` にすると全部出す） |
+| `--json` | JSON output: the full report, including skipped files and notes. |
+| `--sarif` | SARIF 2.1.0 output for GitHub code scanning and other SARIF viewers. |
+| `-o, --output <FILE>` | Write the report to a file instead of stdout. |
+| `--offline` | Never use the network. Only cached checksums are used, and anything without one is listed as unverified. |
+| `--no-checksums` | Skip the integrity stage. |
+| `--cache-dir <DIR>` | Checksum cache. The default is `$XDG_CACHE_HOME/wpware`, `~/Library/Caches/wpware` on macOS, or `%LOCALAPPDATA%\wpware` on Windows. |
+| `--rules <FILE>` | Load extra YARA rules. Can be repeated. Their matches show up as `yara.userN.<rule>`. |
+| `--max-size <BYTES>` | Skip files larger than this (default 16 MiB). Skipped files are listed in the report. |
+| `--fail-on <LEVEL>` | Lowest severity that makes the exit code non-zero (default `low`). |
+| `--show <LEVEL>` | Lowest severity printed in the text report (default `low`). |
 
-### 終了コード
+### Exit codes
 
-cron や CI で使えるように、見つかったものの深刻度で終了コードが変わります。
-
-| コード | 意味 |
+| Code | Meaning |
 |---|---|
-| 0 | `--fail-on` 以上のものは見つからなかった |
-| 1 | エラー（フォルダが無い、ルールが読めない など） |
-| 2 | 深刻度「低」「中」が見つかった |
-| 3 | 深刻度「高」が見つかった |
-| 4 | 深刻度「重大」が見つかった |
+| `0` | Nothing at or above `--fail-on` was found. |
+| `1` | Error, such as a missing folder or invalid rules. |
+| `2` | The worst finding is low or medium. |
+| `3` | The worst finding is high. |
+| `4` | The worst finding is critical. |
 
-### GitHub Action として使う
+### JSON output
 
-サイトのファイルを Git で管理しているなら、Action として使えます。結果は GitHub のコードスキャンに表示されます。
+```json
+{
+  "rule_id": "yara.eval_of_decoded_string",
+  "category": "signature",
+  "severity": "critical",
+  "path": "wp-content/uploads/2024/01/cache.ico",
+  "line": 1,
+  "title": "復号した文字列をそのまま実行",
+  "reason": "eval / assert などの「文字列をコードとして動かす」関数に…",
+  "next_step": "Web シェル・裏口の可能性が高いです。…",
+  "deobfuscated": {
+    "layers": ["str_rot13", "gzinflate", "base64_decode"],
+    "sink": "eval",
+    "excerpt": "system($_POST['c']);"
+  }
+}
+```
+
+### Nightly cron
+
+```cron
+# Mail the report only when something at "high" or above shows up
+0 3 * * *  wpware scan /var/www/html --fail-on high > /tmp/wpware.txt 2>&1 || mail -s "WPware: check $(hostname)" you@example.com < /tmp/wpware.txt
+```
+
+### GitHub Action
+
+If your site lives in a Git repository, findings can appear under **Security → Code scanning**:
 
 ```yaml
+name: WPware
+on: [push, workflow_dispatch]
 permissions:
   contents: read
   security-events: write
 jobs:
-  wpware:
+  scan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: hina-kura49/wpware@v0.1.0
         with:
-          path: public_html
-          fail-on: high
+          path: public_html   # folder that contains wp-includes/
+          fail-on: high       # info | low | medium | high | critical
 ```
 
-## 何を見つけるか
+The action downloads the release binary, checks it against `SHA256SUMS`, writes `wpware.sarif`, and uploads it to code scanning. Set `upload-sarif: "false"` to skip the upload.
 
-1. **公式のファイルとの照合**
-   `wp-includes/version.php` から版と言語を読み、wordpress.org の公式のチェックサムと比べます。
-   - 中身が違う本体のファイル
-   - 本体のフォルダ（`wp-admin`・`wp-includes`・ルートの `wp-*`）にある、公式に無いファイル
-   - 無くなった公式のファイル
+### Servers without internet access
 
-   wordpress.org で配っているプラグインは、版ごとのチェックサムとも照合します。公式と一致したファイルは、中身の検査を省きます（誤検知が減り、速くなります）。
-2. **Web シェル・裏口の検知**（[YARA-X](https://github.com/VirusTotal/yara-x) のエンジンと、WPware のために書いたルール）
-   - `eval` / `assert` / `create_function` / `preg_replace` の `/e` に、`base64_decode` / `gzinflate` / `str_rot13` / `hex2bin` などの復号が重なるもの
-   - `$_GET` / `$_POST` / `$_REQUEST` / `$_COOKIE` の値が、`system` / `exec` / `passthru` / `shell_exec` や、変数を使った関数の呼び出しにそのまま渡るもの
-   - 管理者を勝手に作る・勝手にログインさせる処理
-   - 画像の中に埋め込んだ PHP
-3. **統計で見つける難読化**
-   行がとても長い、文字の偏り（エントロピー）が大きい、区切りの無い長い文字列が続く、といった特徴で見つけます。
-4. **怪しい場所のファイル**
-   - `wp-content/uploads` の中の PHP
-   - 画像の拡張子なのに中身が PHP のファイル、二重の拡張子
-   - `.htaccess` / `.user.ini` の `auto_prepend_file`
-   - 検索エンジンやスマートフォンから来た人だけを別のサイトへ飛ばす設定
-   - 画像を PHP として動かす設定
-   - `mu-plugins` の中のファイル
-   - 公式のファイルに似せた名前（`wp-c0nfig.php` など）
-5. **難読化をほどいて見せる**
-   base64・gzinflate・rot13・hex・strrev・urldecode などの重ねがけを、**実行せずに** 順番にほどきます。ほどいた中身も、もう一度ルールにかけます。
+Run one scan on a machine with internet access, then copy its cache directory to the server and add `--offline`:
 
-## 見つけられないもの
+```sh
+wpware scan ./copy-of-site --cache-dir ./wpware-cache      # online machine
+wpware scan /var/www/html --cache-dir ./wpware-cache --offline   # server
+```
 
-- データベースの中に仕込まれたもの（投稿・オプションに入れたスクリプトや、不正な管理者のアカウント）
-- 変数を何段も経由するなど、PHP を実際に動かさないと分からない難読化
-- wordpress.org に無いプラグイン・テーマ（有料のものなど）の改ざん。照合はできませんが、中身の検査はします。
-- サーバーの外（ほかのアカウント、OS、ほかのサイト）に置かれたもの
+## Safety model
 
-**「何も見つからなかった」は「安全だ」という意味ではありません。** 改ざんが疑われるときは、専門家に相談してください。
+- **No writes.** Files are only opened for reading. If quarantine is ever added, it will be a separate command.
+- **No execution.** PHP is never executed or included. Each decoder is a small Rust function with output size and depth limits.
+- **Stays inside the folder.** Symbolic links are never followed. They are listed as skipped. Every read re-checks that the path is a regular file.
+- **Bounded.** There is a per-file size cap, a YARA scan timeout, and limits on decoding depth and output size.
+- **Minimal network access.** Only `api.wordpress.org` and `downloads.wordpress.org` are contacted, and only for checksums. Versions and slugs are validated before they are put into a URL or a cache path.
+- **Clean sources.** The rules were written only from public information. No samples or customer data from real incident-response cases were used.
+- **No live malware in the repo.** Test samples are harmless synthetic strings built at test time.
 
-## 安全のための決まり
+## Limitations
 
-- ファイルは読むだけです。隔離などの機能を作るとしても、別のコマンドとして分けます。
-- PHP は実行しません。
-- 指定したフォルダの外へは、シンボリックリンクをたどって出ません（リンクは「調べていないファイル」として結果に書きます）。
-- 大きすぎるファイルは、上限のところで止めます。
-- 通信するのは `api.wordpress.org` と `downloads.wordpress.org` だけです。
-- 検知のルールは、公開されている情報だけから書いています。実際の案件で取り出した検体や、取引先の情報は使っていません。
-- テストの材料は、テストの中でその場で組み立てる無害な合成のサンプルです。本物の Web シェルはリポジトリに置いていません。
+**"Nothing found" does not mean "clean".** In particular, WPware does not see:
 
-## 参考にした OSS
+- **The database.** Injected `<script>` tags in posts or options, and rogue administrator accounts, live in MySQL, not in files.
+- **Plugins and themes outside wordpress.org.** Premium plugins and themes cannot be verified against checksums, although their content is still scanned. wordpress.org has no checksum API for themes.
+- **Obfuscation that needs runtime state.** For example, code that builds function names from variables across several files.
+- **Anything outside the scanned folder.** Other sites on the same server, cron jobs, and the OS itself.
 
-コードやルールは写さず、考え方だけを参考にしています。
+If you think a site has been compromised, take a full backup and keep the access logs **before** you clean anything. Then ask a professional if you can.
 
-| OSS | ライセンス | 参考にしたこと |
+## FAQ
+
+<details>
+<summary><b>WPware flagged a file. Should I delete it?</b></summary>
+
+Not yet. First take a full backup, including the database and the access logs, and write down the file's timestamps. They tell you when the intruder got in. Then compare the file with the official version, or look at the decoded payload in the report. Deleting a web shell without fixing the hole it came through usually means it comes back.
+</details>
+
+<details>
+<summary><b>I'm getting a false positive.</b></summary>
+
+Signature rules intentionally err on the side of reporting. Open an issue with the rule ID and a **harmless, minimal** snippet that triggers it. Please do not attach the real file. Generated files that only return an array, such as translation `*.l10n.php` files, are already excluded from the heuristics.
+</details>
+
+<details>
+<summary><b>Does WPware upload my files anywhere?</b></summary>
+
+No. The only outgoing requests are checksum lookups to wordpress.org. They contain the WordPress version, the locale, and the slugs and versions of your plugins. Use `--offline` to send nothing at all.
+</details>
+
+<details>
+<summary><b>Why is the text report in Japanese?</b></summary>
+
+WPware is aimed first at small businesses in Japan whose WordPress site has been compromised. They need a report they can read and act on. JSON and SARIF output use stable English identifiers (`rule_id`, `severity`, …) for tooling.
+</details>
+
+## Prior art
+
+WPware borrows ideas, not code, from these projects:
+
+| Project | License | Idea |
 |---|---|---|
-| [wp-cli/checksum-command](https://github.com/wp-cli/checksum-command) | MIT | 公式のチェックサムと照合する流れ、照合する範囲 |
-| [php-malware-finder](https://github.com/jvoisin/php-malware-finder) | LGPL-3.0 | 「外からの入力 → 復号 → 危ない関数」のつながりで見ること |
-| [linux-malware-detect](https://github.com/rfxn/linux-malware-detect) | GPL-2.0 | 安い検査から順に段階を分けて絞ること |
-| [NeoPI](https://github.com/CiscoCXSecurity/NeoPI) | CC BY-SA 3.0 | エントロピーなどの統計で難読化を見つけること |
-| [PHP-Antimalware-Scanner](https://github.com/marcocesarato/PHP-Antimalware-Scanner) | GPL-3.0 | パターンごとに ID・深刻度・説明を持たせること、SARIF での出力 |
-| [wordfence-cli](https://github.com/wordfence/wordfence-cli) | GPL-3.0 | 結果と進み具合の表示を分けること |
-| [YARA-X](https://github.com/VirusTotal/yara-x) | BSD-3-Clause | 検知のエンジンとして組み込んでいます |
+| [wp-cli/checksum-command](https://github.com/wp-cli/checksum-command) | MIT | Checksum verification flow and which files are in scope |
+| [php-malware-finder](https://github.com/jvoisin/php-malware-finder) | LGPL-3.0 | Following the chain from user input, through a decoder, to a dangerous sink |
+| [linux-malware-detect](https://github.com/rfxn/linux-malware-detect) | GPL-2.0 | Staged detection, cheapest checks first |
+| [NeoPI](https://github.com/CiscoCXSecurity/NeoPI) | CC BY-SA 3.0 | Entropy and longest-word statistics for packed code |
+| [PHP-Antimalware-Scanner](https://github.com/marcocesarato/PHP-Antimalware-Scanner) | GPL-3.0 | A rule ID, severity and explanation for every pattern; SARIF output |
+| [wordfence-cli](https://github.com/wordfence/wordfence-cli) | GPL-3.0 | Keeping progress output separate from results |
 
-## ライセンス
+The detection engine is [YARA-X](https://github.com/VirusTotal/yara-x) (BSD-3-Clause), used as a library.
 
-次のどちらかを選んで使えます。
+## Roadmap
 
-- [MIT License](LICENSE-MIT)
-- [Apache License 2.0](LICENSE-APACHE)
+- [ ] Plugin and theme vulnerability lookup by `(slug, version)`, using an open data source
+- [ ] An allowlist file for known-good findings, matched by path, rule and content hash
+- [ ] English text report (`--lang en`)
+- [ ] A separate, explicit `quarantine` command that moves files and records hashes
 
-組み込んでいるライブラリのライセンスは [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) にまとめています。
+## Contributing
 
-脆弱性を見つけたときの連絡のしかたは [SECURITY.md](SECURITY.md) を見てください。
+Issues and pull requests are welcome, especially new detection rules. Each rule should come with:
+
+1. a link to the **public** write-up it is based on,
+2. a harmless synthetic test case, and
+3. a check that it stays quiet on a clean WordPress install.
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo deny check
+```
+
+To regenerate the demo GIF, run `vhs docs/demo.tape`. See the comments in the tape file for the setup it expects.
+
+## Security
+
+Found a vulnerability in WPware itself? Please report it privately. See [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed under either of
+
+- MIT License ([LICENSE-MIT](LICENSE-MIT))
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+
+at your option. Bundled third-party licenses are listed in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in WPware, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
