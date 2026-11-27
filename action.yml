@@ -1,0 +1,89 @@
+name: WPware scan
+description: Scan a WordPress folder for web shells, backdoors and tampering (reads only, never executes PHP)
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  path:
+    description: Folder that contains the WordPress install
+    required: true
+  version:
+    description: WPware release tag to use (e.g. v0.1.0), or "latest"
+    default: latest
+  fail-on:
+    description: Fail the step when a finding at or above this severity exists (info|low|medium|high|critical)
+    default: high
+  sarif-file:
+    description: Where to write the SARIF report
+    default: wpware.sarif
+  upload-sarif:
+    description: Upload the SARIF report to GitHub code scanning
+    default: "true"
+  args:
+    description: Extra arguments for `wpware scan` (e.g. --offline)
+    default: ""
+
+outputs:
+  exit-code:
+    description: Exit code of wpware (0 clean, 2 low/medium, 3 high, 4 critical)
+    value: ${{ steps.scan.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - name: Download WPware
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WPWARE_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64) target=x86_64-unknown-linux-gnu; ext=tar.gz ;;
+          Linux-ARM64) target=aarch64-unknown-linux-gnu; ext=tar.gz ;;
+          macOS-ARM64) target=aarch64-apple-darwin; ext=tar.gz ;;
+          macOS-X64) target=x86_64-apple-darwin; ext=tar.gz ;;
+          Windows-X64) target=x86_64-pc-windows-msvc; ext=zip ;;
+          *) echo "unsupported runner: ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        tag="$WPWARE_VERSION"
+        if [ "$tag" = latest ]; then
+          tag=$(gh release view --repo hina-kura49/wpware --json tagName -q .tagName)
+        fi
+        dir="${RUNNER_TEMP}/wpware"
+        mkdir -p "$dir" && cd "$dir"
+        gh release download "$tag" --repo hina-kura49/wpware --pattern "wpware-${tag}-${target}.${ext}" --pattern SHA256SUMS --clobber
+        grep " wpware-${tag}-${target}.${ext}\$" SHA256SUMS | sha256sum -c -
+        if [ "$ext" = zip ]; then unzip -q -o "wpware-${tag}-${target}.zip"; else tar -xzf "wpware-${tag}-${target}.tar.gz"; fi
+        echo "${dir}/wpware-${tag}-${target}" >> "$GITHUB_PATH"
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        SARIF: ${{ inputs.sarif-file }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        EXTRA: ${{ inputs.args }}
+      run: |
+        set +e
+        # shellcheck disable=SC2086
+        wpware scan --sarif --fail-on "$FAIL_ON" -o "$SARIF" $EXTRA "$SCAN_PATH"
+        code=$?
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ "$code" = 1 ]; then exit 1; fi
+
+    - name: Upload SARIF
+      if: inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: wpware
+
+    - name: Fail on findings
+      if: steps.scan.outputs.exit-code != '0'
+      shell: bash
+      run: |
+        echo "WPware found issues at or above '${{ inputs.fail-on }}' (exit ${{ steps.scan.outputs.exit-code }})"
+        exit 1

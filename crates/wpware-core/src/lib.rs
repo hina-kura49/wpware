@@ -1,0 +1,18 @@
+//! WPware: find web shells, backdoors and tampering in a WordPress install.
+//!
+//! The library only ever **reads** files. It never executes PHP, never
+//! follows symbolic links, and only talks to wordpress.org to fetch the
+//! official checksums.
+
+pub mod checksums;
+pub mod deobf;
+pub mod finding;
+pub mod heuristics;
+pub mod locations;
+pub mod output;
+pub mod scan;
+pub mod signatures;
+pub mod wp;
+
+pub use finding::{Category, Finding, Severity};
+pub use scan::{Options, Report, scan};

@@ -1,0 +1,29 @@
+[package]
+name = "wpware-core"
+description = "Detection engine of WPware: finds web shells, backdoors and tampering in WordPress installs without executing PHP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["wordpress", "malware", "webshell", "yara", "security"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+flate2.workspace = true
+hex.workspace = true
+md-5.workspace = true
+rayon.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+walkdir.workspace = true
+yara-x = { version = "1.25", default-features = false, features = ["constant-folding", "exact-atoms", "fast-regexp"] }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,20 @@
+# Third-party licenses
+
+WPware includes the following third-party crates. Their licenses are reproduced below.
+
+{{#each overview}}- {{{name}}} ({{count}})
+{{/each}}
+
+{{#each licenses}}
+---
+
+## {{{name}}}
+
+Used by:
+{{#each used_by}}- {{crate.name}} {{crate.version}}
+{{/each}}
+
+```
+{{{text}}}
+```
+{{/each}}

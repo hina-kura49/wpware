@@ -1,0 +1,4 @@
+/target
+*.sarif
+/dist
+.DS_Store

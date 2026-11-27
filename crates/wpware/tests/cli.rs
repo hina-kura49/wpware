@@ -1,0 +1,293 @@
+//! End-to-end tests on a synthetic WordPress tree built at test time.
+//!
+//! No real malware is stored in the repository: every "malicious" sample is a
+//! harmless, made-up string assembled here, and the official checksums come
+//! from a fake cache so the tests never use the network.
+
+use assert_cmd::Command;
+use base64::Engine as _;
+use flate2::{Compression, write::DeflateEncoder};
+use serde_json::Value;
+use std::io::Write as _;
+use std::path::Path;
+
+fn md5_hex(data: &[u8]) -> String {
+    use md5::Digest as _;
+    hex::encode(md5::Md5::digest(data))
+}
+
+fn write(root: &Path, rel: &str, data: &[u8]) {
+    let p = root.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, data).unwrap();
+}
+
+fn rot13(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'a'..='z' => (((c as u8 - b'a') + 13) % 26 + b'a') as char,
+            'A'..='Z' => (((c as u8 - b'A') + 13) % 26 + b'A') as char,
+            c => c,
+        })
+        .collect()
+}
+
+/// Builds the fake site and the fake checksum cache. Returns (site, cache).
+fn fixture() -> (tempfile::TempDir, tempfile::TempDir) {
+    let site = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = site.path();
+
+    let version_php = b"<?php\n$wp_version = '9.0.0-test';\n$wp_local_package = 'ja';\n";
+    let login = b"<?php\n// login page (fixture)\necho 'login';\n";
+    let admin_orig = b"<?php\n// admin bootstrap (fixture)\necho 'admin';\n";
+    let admin_tampered =
+        b"<?php\n// admin bootstrap (fixture)\necho 'admin';\n// injected marker\n";
+    write(root, "wp-includes/version.php", version_php);
+    write(root, "wp-login.php", login);
+    write(root, "wp-admin/admin.php", admin_tampered);
+    write(
+        root,
+        "wp-admin/extra-tool.php",
+        b"<?php echo 'not official';\n",
+    );
+    write(root, "wp-config.php", b"<?php define('DB_NAME', 'x');\n");
+    write(root, "wp-c0nfig.php", b"<?php echo 'lookalike';\n");
+
+    let core = serde_json::json!({ "checksums": {
+        "wp-includes/version.php": md5_hex(version_php),
+        "wp-login.php": md5_hex(login),
+        "wp-admin/admin.php": md5_hex(admin_orig),
+        "readme.html": "00000000000000000000000000000000",
+        "wp-content/plugins/akismet/akismet.php": "ffffffffffffffffffffffffffffffff",
+    }});
+    write(
+        cache.path(),
+        "core/9.0.0-test-ja.json",
+        core.to_string().as_bytes(),
+    );
+
+    // A harmless stand-in for a layered payload, hidden in an ".ico".
+    let inner = "system($_POST['c']);";
+    let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(rot13(inner).as_bytes()).unwrap();
+    let b64 = base64::engine::general_purpose::STANDARD.encode(enc.finish().unwrap());
+    let ico = format!("<?php @eval(str_rot13(gzinflate(base64_decode('{b64}')))); ?>");
+    write(root, "wp-content/uploads/2024/01/cache.ico", ico.as_bytes());
+
+    write(
+        root,
+        ".htaccess",
+        b"php_value auto_prepend_file /tmp/.cache.php\n",
+    );
+
+    // A plugin verified against a fake manifest, plus one extra file.
+    let main = b"<?php\n/**\n * Plugin Name: Fixture Plugin\n * Version: 1.0.0\n */\necho 'hi';\n";
+    write(
+        root,
+        "wp-content/plugins/fixture-plugin/fixture-plugin.php",
+        main,
+    );
+    write(
+        root,
+        "wp-content/plugins/fixture-plugin/readme.txt",
+        b"edited by site owner",
+    );
+    write(
+        root,
+        "wp-content/plugins/fixture-plugin/class-loader.php",
+        b"<?php // unknown file\n",
+    );
+    let plugin = serde_json::json!({ "plugin": "fixture-plugin", "version": "1.0.0", "files": {
+        "fixture-plugin.php": { "md5": md5_hex(main) },
+        "readme.txt": { "md5": ["11111111111111111111111111111111"] },
+    }});
+    write(
+        cache.path(),
+        "plugins/fixture-plugin/1.0.0.json",
+        plugin.to_string().as_bytes(),
+    );
+
+    // Ordinary theme code must stay quiet.
+    write(
+        root,
+        "wp-content/themes/plain/functions.php",
+        b"<?php\nfunction plain_setup() {\n    add_theme_support( 'title-tag' );\n    $name = sanitize_text_field( $_POST['name'] ?? '' );\n}\nadd_action( 'after_setup_theme', 'plain_setup' );\n",
+    );
+
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc", root.join("wp-content/outside")).unwrap();
+
+    (site, cache)
+}
+
+fn run_json(site: &Path, cache: &Path) -> (Value, i32) {
+    let out = Command::cargo_bin("wpware")
+        .unwrap()
+        .args(["scan", "--offline", "--json", "--cache-dir"])
+        .arg(cache)
+        .arg(site)
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!("bad json: {e}\n{}", String::from_utf8_lossy(&out.stderr));
+    });
+    (v, out.status.code().unwrap())
+}
+
+fn rule_ids_for(v: &Value, path: &str) -> Vec<String> {
+    let mut ids: Vec<String> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["path"] == path)
+        .map(|f| f["rule_id"].as_str().unwrap().to_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn full_scan_finds_everything() {
+    let (site, cache) = fixture();
+    let (v, code) = run_json(site.path(), cache.path());
+
+    assert_eq!(code, 4, "critical finding → exit 4");
+    assert_eq!(v["wordpress"]["version"], "9.0.0-test");
+    assert_eq!(v["wordpress"]["locale"], "ja");
+
+    assert_eq!(rule_ids_for(&v, "wp-admin/admin.php"), ["core.modified"]);
+    assert_eq!(
+        rule_ids_for(&v, "wp-admin/extra-tool.php"),
+        ["core.unknown_file"]
+    );
+    assert_eq!(rule_ids_for(&v, "readme.html"), ["core.missing"]);
+    assert_eq!(
+        rule_ids_for(&v, "wp-c0nfig.php"),
+        ["core.unknown_file", "location.lookalike_name"]
+    );
+    assert_eq!(rule_ids_for(&v, ".htaccess"), ["config.auto_prepend_file"]);
+    assert_eq!(
+        rule_ids_for(&v, "wp-content/plugins/fixture-plugin/class-loader.php"),
+        ["plugin.unknown_file"]
+    );
+    assert!(rule_ids_for(&v, "wp-content/plugins/fixture-plugin/readme.txt").is_empty());
+    assert!(rule_ids_for(&v, "wp-content/plugins/fixture-plugin/fixture-plugin.php").is_empty());
+    assert!(rule_ids_for(&v, "wp-content/themes/plain/functions.php").is_empty());
+    assert!(rule_ids_for(&v, "wp-login.php").is_empty());
+    assert!(rule_ids_for(&v, "wp-config.php").is_empty());
+    // Core manifest entries under wp-content/ are not reported as missing.
+    assert!(rule_ids_for(&v, "wp-content/plugins/akismet/akismet.php").is_empty());
+
+    let ico = "wp-content/uploads/2024/01/cache.ico";
+    let ids = rule_ids_for(&v, ico);
+    assert!(
+        ids.contains(&"location.php_code_in_uploads".to_owned()),
+        "{ids:?}"
+    );
+    assert!(
+        ids.contains(&"yara.eval_of_decoded_string".to_owned()),
+        "{ids:?}"
+    );
+    let with_payload = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == ico && f.get("deobfuscated").is_some())
+        .expect("deobfuscated payload attached");
+    assert_eq!(with_payload["severity"], "critical");
+    assert_eq!(
+        with_payload["deobfuscated"]["layers"],
+        serde_json::json!(["str_rot13", "gzinflate", "base64_decode"])
+    );
+    assert_eq!(
+        with_payload["deobfuscated"]["excerpt"],
+        "system($_POST['c']);"
+    );
+
+    assert_eq!(v["files_official"], 4); // version.php, wp-login.php, plugin main file, readme.txt (lenient)
+    #[cfg(unix)]
+    assert!(
+        v["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["path"] == "wp-content/outside")
+    );
+}
+
+#[test]
+fn human_output_is_japanese() {
+    let (site, cache) = fixture();
+    let out = Command::cargo_bin("wpware")
+        .unwrap()
+        .args(["scan", "--offline", "--cache-dir"])
+        .arg(cache.path())
+        .arg(site.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("WordPress 9.0.0-test（ja）"), "{text}");
+    assert!(
+        text.contains("3 段の難読化（str_rot13 → gzinflate → base64_decode）"),
+        "{text}"
+    );
+    assert!(text.contains("system($_POST['c']);"), "{text}");
+    assert!(
+        text.contains("[重大] wp-content/uploads/2024/01/cache.ico"),
+        "{text}"
+    );
+}
+
+#[test]
+fn sarif_is_well_formed() {
+    let (site, cache) = fixture();
+    let out = Command::cargo_bin("wpware")
+        .unwrap()
+        .args(["scan", "--offline", "--sarif", "--cache-dir"])
+        .arg(cache.path())
+        .arg(site.path())
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["version"], "2.1.0");
+    let run = &v["runs"][0];
+    let rule_ids: Vec<&str> = run["tool"]["driver"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    for r in run["results"].as_array().unwrap() {
+        assert!(rule_ids.contains(&r["ruleId"].as_str().unwrap()));
+        assert!(r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"].is_string());
+    }
+}
+
+#[test]
+fn clean_site_exits_zero_and_offline_without_cache_is_noted() {
+    let site = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    write(
+        site.path(),
+        "wp-includes/version.php",
+        b"<?php\n$wp_version = '9.0.0-test';\n",
+    );
+    write(
+        site.path(),
+        "wp-content/themes/a/index.php",
+        b"<?php echo 'hello';\n",
+    );
+    let (v, code) = run_json(site.path(), cache.path());
+    assert_eq!(code, 0, "{v:#}");
+    assert!(v["notes"][0].as_str().unwrap().contains("--offline"));
+}
+
+#[test]
+fn missing_folder_is_an_error() {
+    Command::cargo_bin("wpware")
+        .unwrap()
+        .args(["scan", "/no/such/folder/for/wpware"])
+        .assert()
+        .code(1);
+}
