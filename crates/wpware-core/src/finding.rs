@@ -3,6 +3,25 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// Language of the human-facing text (titles, reasons, next steps).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lang {
+    #[default]
+    Ja,
+    En,
+}
+
+impl Lang {
+    /// Pick the text for this language.
+    pub fn pick<T>(self, ja: T, en: T) -> T {
+        match self {
+            Lang::Ja => ja,
+            Lang::En => en,
+        }
+    }
+}
+
 /// How bad a finding is. Ordered from least to most severe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -23,6 +42,20 @@ impl Severity {
             Severity::Medium => "中",
             Severity::High => "高",
             Severity::Critical => "重大",
+        }
+    }
+
+    /// Label used in the human-readable report.
+    pub fn label(self, lang: Lang) -> &'static str {
+        match lang {
+            Lang::Ja => self.label_ja(),
+            Lang::En => match self {
+                Severity::Info => "INFO",
+                Severity::Low => "LOW",
+                Severity::Medium => "MEDIUM",
+                Severity::High => "HIGH",
+                Severity::Critical => "CRITICAL",
+            },
         }
     }
 

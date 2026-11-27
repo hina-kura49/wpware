@@ -19,10 +19,10 @@ WPware is a single-binary scanner for **web shells, backdoors and tampering** in
 Point it at a WordPress folder. It checks every file against the official wordpress.org checksums, runs YARA rules over the rest, and **statically unwraps layered obfuscation**, so you can see what the hidden code actually does.
 
 <p align="center">
-  <img src="docs/demo.gif" alt="wpware scan finds a web shell hidden in an .ico file and unwraps three layers of obfuscation" width="900">
+  <img src="docs/demo-en.gif" alt="wpware scan finds a web shell hidden in an .ico file and unwraps three layers of obfuscation" width="900">
 </p>
 
-> The text report is written in Japanese for site owners in Japan.
+> Reports are available in English (`--lang en`) and Japanese (the default, for site owners in Japan).
 > `--json` and `--sarif` give the same results in a machine-readable form.
 
 ## Why WPware
@@ -44,7 +44,7 @@ When a WordPress site is compromised, the first question is *"which files did th
 sha256sum -c SHA256SUMS --ignore-missing
 
 # 2. Scan a site
-wpware scan /var/www/html
+wpware scan /var/www/html --lang en
 
 # 3. Use the exit code in scripts: 0 clean · 2 low/medium · 3 high · 4 critical
 wpware scan /var/www/html --fail-on high || echo "look at this site"
@@ -127,6 +127,7 @@ wpware scan [OPTIONS] <PATH>
 | `--max-size <BYTES>` | Skip files larger than this (default 16 MiB). Skipped files are listed in the report. |
 | `--fail-on <LEVEL>` | Lowest severity that makes the exit code non-zero (default `low`). |
 | `--show <LEVEL>` | Lowest severity printed in the text report (default `low`). |
+| `--lang <ja\|en>` | Language of titles, reasons and next steps, in every output format (default `ja`). |
 
 ### Exit codes
 
@@ -147,9 +148,9 @@ wpware scan [OPTIONS] <PATH>
   "severity": "critical",
   "path": "wp-content/uploads/2024/01/cache.ico",
   "line": 1,
-  "title": "復号した文字列をそのまま実行",
-  "reason": "eval / assert などの「文字列をコードとして動かす」関数に…",
-  "next_step": "Web シェル・裏口の可能性が高いです。…",
+  "title": "Decoded string executed as code",
+  "reason": "A decoded string (base64_decode, gzinflate, str_rot13, ...) is passed to eval…",
+  "next_step": "Likely a web shell or backdoor. Before deleting anything, …",
   "deobfuscated": {
     "layers": ["str_rot13", "gzinflate", "base64_decode"],
     "sink": "eval",
@@ -162,7 +163,7 @@ wpware scan [OPTIONS] <PATH>
 
 ```cron
 # Mail the report only when something at "high" or above shows up
-0 3 * * *  wpware scan /var/www/html --fail-on high > /tmp/wpware.txt 2>&1 || mail -s "WPware: check $(hostname)" you@example.com < /tmp/wpware.txt
+0 3 * * *  wpware scan /var/www/html --lang en --fail-on high > /tmp/wpware.txt 2>&1 || mail -s "WPware: check $(hostname)" you@example.com < /tmp/wpware.txt
 ```
 
 ### GitHub Action
@@ -184,6 +185,7 @@ jobs:
         with:
           path: public_html   # folder that contains wp-includes/
           fail-on: high       # info | low | medium | high | critical
+          args: --lang en
 ```
 
 The action downloads the release binary, checks it against `SHA256SUMS`, writes `wpware.sarif`, and uploads it to code scanning. Set `upload-sarif: "false"` to skip the upload.
@@ -239,9 +241,9 @@ No. The only outgoing requests are checksum lookups to wordpress.org. They conta
 </details>
 
 <details>
-<summary><b>Why is the text report in Japanese?</b></summary>
+<summary><b>Why is Japanese the default language?</b></summary>
 
-WPware is aimed first at small businesses in Japan whose WordPress site has been compromised. They need a report they can read and act on. JSON and SARIF output use stable English identifiers (`rule_id`, `severity`, …) for tooling.
+WPware is aimed first at small businesses in Japan whose WordPress site has been compromised. They need a report they can read and act on. Add `--lang en` for English. Identifiers such as `rule_id` and `severity` are the same in both languages, so tooling does not depend on the language.
 </details>
 
 ## Prior art
@@ -263,7 +265,6 @@ The detection engine is [YARA-X](https://github.com/VirusTotal/yara-x) (BSD-3-Cl
 
 - [ ] Plugin and theme vulnerability lookup by `(slug, version)`, using an open data source
 - [ ] An allowlist file for known-good findings, matched by path, rule and content hash
-- [ ] English text report (`--lang en`)
 - [ ] A separate, explicit `quarantine` command that moves files and records hashes
 
 ## Contributing
@@ -280,7 +281,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check
 ```
 
-To regenerate the demo GIF, run `vhs docs/demo.tape`. See the comments in the tape file for the setup it expects.
+To regenerate the demo GIFs, run `vhs docs/demo-en.tape` and `vhs docs/demo-ja.tape`. See the comments in the tape files for the setup they expect.
 
 ## Security
 

@@ -14,5 +14,5 @@ pub mod scan;
 pub mod signatures;
 pub mod wp;
 
-pub use finding::{Category, Finding, Severity};
+pub use finding::{Category, Finding, Lang, Severity};
 pub use scan::{Options, Report, scan};

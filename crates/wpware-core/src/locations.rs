@@ -1,6 +1,6 @@
 //! Checks based on *where* a file is and *what it is called*.
 
-use crate::finding::{Category, Finding, Severity};
+use crate::finding::{Category, Finding, Lang, Severity};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -95,13 +95,17 @@ fn strip_string_literals(text: &str) -> String {
     out
 }
 
+/// Japanese and English versions of one piece of text.
+type Txt<T> = (T, T);
+
 fn finding(
+    lang: Lang,
     rule_id: &str,
     severity: Severity,
     path: &str,
-    title: &str,
-    reason: String,
-    next: &str,
+    title: Txt<&str>,
+    reason: Txt<String>,
+    next: Txt<&str>,
 ) -> Finding {
     Finding {
         rule_id: rule_id.to_owned(),
@@ -109,15 +113,15 @@ fn finding(
         severity,
         path: path.to_owned(),
         line: None,
-        title: title.to_owned(),
-        reason,
-        next_step: next.to_owned(),
+        title: lang.pick(title.0, title.1).to_owned(),
+        reason: lang.pick(reason.0, reason.1),
+        next_step: lang.pick(next.0, next.1).to_owned(),
         deobfuscated: None,
     }
 }
 
 /// Checks that only need the path and the content of one file.
-pub fn check(path: &str, data: &[u8]) -> Vec<Finding> {
+pub fn check(path: &str, data: &[u8], lang: Lang) -> Vec<Finding> {
     let mut out = Vec::new();
     let lower = path.to_ascii_lowercase();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
@@ -134,21 +138,35 @@ pub fn check(path: &str, data: &[u8]) -> Vec<Finding> {
     if lower.starts_with("wp-content/uploads/") {
         if php_ext {
             out.push(finding(
+                lang,
                 "location.php_in_uploads",
                 Severity::High,
                 path,
-                "アップロード用のフォルダに PHP のファイル",
-                "wp-content/uploads は画像などを置く場所で、普通は PHP のファイルはありません。アップロードの穴から置かれた Web シェルによくある場所です。".into(),
-                "中身を確認し、心当たりがなければ消す前にバックアップと時刻（いつ置かれたか）を控えて、専門家に相談してください。",
+                ("アップロード用のフォルダに PHP のファイル", "PHP file in the uploads folder"),
+                (
+                    "wp-content/uploads は画像などを置く場所で、普通は PHP のファイルはありません。アップロードの穴から置かれた Web シェルによくある場所です。".into(),
+                    "wp-content/uploads holds media and normally contains no PHP. Web shells dropped through upload vulnerabilities often end up here.".into(),
+                ),
+                (
+                    "中身を確認し、心当たりがなければ消す前にバックアップと時刻（いつ置かれたか）を控えて、専門家に相談してください。",
+                    "Inspect it. If you did not put it there, back up the site and note the file's timestamps before removing anything, and consider asking a professional.",
+                ),
             ));
         } else if double_php || has_php_open_tag(data) {
             out.push(finding(
+                lang,
                 "location.php_code_in_uploads",
                 Severity::High,
                 path,
-                "アップロード用のフォルダのファイルに PHP のコード",
-                format!("拡張子は .{ext} ですが、中に PHP のコードがあります。別の場所から include されて動く Web シェルの可能性があります。"),
-                "中身を確認し、このファイルを読み込んでいる PHP のファイル（include / require）が無いかも探してください。",
+                ("アップロード用のフォルダのファイルに PHP のコード", "PHP code inside a file in uploads"),
+                (
+                    format!("拡張子は .{ext} ですが、中に PHP のコードがあります。別の場所から include されて動く Web シェルの可能性があります。"),
+                    format!("The extension is .{ext}, but the file contains PHP code. It may be a web shell that another file includes."),
+                ),
+                (
+                    "中身を確認し、このファイルを読み込んでいる PHP のファイル（include / require）が無いかも探してください。",
+                    "Inspect it, and look for PHP files that include or require it.",
+                ),
             ));
         }
     }
@@ -158,34 +176,52 @@ pub fn check(path: &str, data: &[u8]) -> Vec<Finding> {
         && has_php_open_tag(data)
     {
         out.push(finding(
+            lang,
             "location.php_disguised_as_image",
             Severity::High,
             path,
-            "画像の拡張子なのに中身が PHP",
-            format!("拡張子は .{ext} ですが、中身は PHP のコードです。画像に見せかけた Web シェルを、ほかのファイルから include する手口がよく使われます。"),
-            "このファイルを include / require しているファイルが無いか探し、両方を確認してください。",
+            ("画像の拡張子なのに中身が PHP", "Image extension, PHP content"),
+            (
+                format!("拡張子は .{ext} ですが、中身は PHP のコードです。画像に見せかけた Web シェルを、ほかのファイルから include する手口がよく使われます。"),
+                format!("The extension is .{ext}, but the content is PHP. Disguising a web shell as an image and including it from another file is a common trick."),
+            ),
+            (
+                "このファイルを include / require しているファイルが無いか探し、両方を確認してください。",
+                "Look for files that include or require it, and inspect both.",
+            ),
         ));
     }
 
     if double_php && !lower.starts_with("wp-content/uploads/") {
         out.push(finding(
+            lang,
             "location.double_extension",
             Severity::Medium,
             path,
-            "拡張子が二重のファイル",
-            "名前に .php を含む二重の拡張子（例: shell.php.jpg）があります。サーバーの設定によっては PHP として動きます。".into(),
-            "中身を確認してください。",
+            ("拡張子が二重のファイル", "Double file extension"),
+            (
+                "名前に .php を含む二重の拡張子（例: shell.php.jpg）があります。サーバーの設定によっては PHP として動きます。".into(),
+                "The name has a double extension that includes .php (e.g. shell.php.jpg). Some server configurations run such files as PHP.".into(),
+            ),
+            ("中身を確認してください。", "Inspect the file."),
         ));
     }
 
     if lower.starts_with("wp-content/mu-plugins/") && php_ext {
         out.push(finding(
+            lang,
             "location.mu_plugin",
             Severity::Low,
             path,
-            "必ず読み込まれるプラグイン（mu-plugins）",
-            "mu-plugins の中のファイルは、管理画面で止められず、すべてのページで必ず動きます。侵入したあと居座るための置き場所としてよく使われます。".into(),
-            "設置した覚えのあるファイルか確かめてください（ホスティング会社が置くものもあります）。",
+            ("必ず読み込まれるプラグイン（mu-plugins）", "Must-use plugin (mu-plugins)"),
+            (
+                "mu-plugins の中のファイルは、管理画面で止められず、すべてのページで必ず動きます。侵入したあと居座るための置き場所としてよく使われます。".into(),
+                "Files in mu-plugins run on every request and cannot be disabled from the dashboard, which makes them a popular place for attackers to persist.".into(),
+            ),
+            (
+                "設置した覚えのあるファイルか確かめてください（ホスティング会社が置くものもあります）。",
+                "Confirm that you (or your hosting provider) installed it.",
+            ),
         ));
     }
 
@@ -194,17 +230,24 @@ pub fn check(path: &str, data: &[u8]) -> Vec<Finding> {
         && let Some(target) = lookalike(name)
     {
         out.push(finding(
+                lang,
                 "location.lookalike_name",
                 Severity::High,
                 path,
-                "公式のファイルに似せた名前",
-                format!("{target} に似せた名前です（{name}）。公式のファイルに紛れさせて見落とさせる手口です。"),
-                "公式に無いファイルなので、中身を確認してください。",
+                ("公式のファイルに似せた名前", "Name imitating a core file"),
+                (
+                    format!("{target} に似せた名前です（{name}）。公式のファイルに紛れさせて見落とさせる手口です。"),
+                    format!("{name} imitates {target}. Blending in with core files makes it easy to overlook."),
+                ),
+                (
+                    "公式に無いファイルなので、中身を確認してください。",
+                    "This is not a WordPress file. Inspect its content.",
+                ),
             ));
     }
 
     if name == ".htaccess" || name == ".user.ini" || name == "php.ini" {
-        out.extend(check_server_config(path, data));
+        out.extend(check_server_config(path, data, lang));
     }
     out
 }
@@ -262,7 +305,7 @@ static HANDLER_RE: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
-fn check_server_config(path: &str, data: &[u8]) -> Vec<Finding> {
+fn check_server_config(path: &str, data: &[u8], lang: Lang) -> Vec<Finding> {
     let text = String::from_utf8_lossy(data);
     let line_of = |offset: usize| text[..offset].matches('\n').count() + 1;
     let mut out = Vec::new();
@@ -277,14 +320,26 @@ fn check_server_config(path: &str, data: &[u8]) -> Vec<Finding> {
             continue;
         }
         let mut f = finding(
+            lang,
             "config.auto_prepend_file",
             Severity::High,
             path,
-            "すべての PHP の前に別のファイルを読み込む設定",
-            format!(
-                "auto_prepend_file / auto_append_file で {target} を、すべての PHP の実行の前後に読み込ませています。マルウェアを全ページに仕込む手口です（Wordfence など正規のセキュリティ製品も使うので、中身で判断します）。"
+            (
+                "すべての PHP の前に別のファイルを読み込む設定",
+                "Loads a file before every PHP request",
             ),
-            "読み込まれているファイルの中身を確認してください。",
+            (
+                format!(
+                    "auto_prepend_file / auto_append_file で {target} を、すべての PHP の実行の前後に読み込ませています。マルウェアを全ページに仕込む手口です（Wordfence など正規のセキュリティ製品も使うので、中身で判断します）。"
+                ),
+                format!(
+                    "auto_prepend_file / auto_append_file makes PHP load {target} around every request, a way to inject malware into every page. Legitimate security products such as Wordfence also use it, so judge by the content."
+                ),
+            ),
+            (
+                "読み込まれているファイルの中身を確認してください。",
+                "Inspect the file being loaded.",
+            ),
         );
         f.category = Category::Location;
         f.line = Some(line_of(m.start()));
@@ -296,14 +351,26 @@ fn check_server_config(path: &str, data: &[u8]) -> Vec<Finding> {
             let m = c.get(0).unwrap();
             let host = c.get(1).map_or("", |m| m.as_str());
             let mut f = finding(
+                lang,
                 "config.conditional_redirect",
                 Severity::High,
                 path,
-                "検索エンジンやスマートフォンから来た人だけを外へ飛ばす設定",
-                format!(
-                    "来た元（検索エンジン・SNS）や端末（スマートフォン）を条件に、外のサイト（{host}）へ転送しています。管理者が PC で直接開くと気づけない、改ざんの典型です。"
+                (
+                    "検索エンジンやスマートフォンから来た人だけを外へ飛ばす設定",
+                    "Redirects only search or mobile visitors to another site",
                 ),
-                "この転送を設定した覚えがなければ、.htaccess を正しいものに戻す前に専門家に相談してください。",
+                (
+                    format!(
+                        "来た元（検索エンジン・SNS）や端末（スマートフォン）を条件に、外のサイト（{host}）へ転送しています。管理者が PC で直接開くと気づけない、改ざんの典型です。"
+                    ),
+                    format!(
+                        "Visitors are sent to {host} depending on the referrer (search engines, social media) or device (mobile). Admins opening the site directly on a PC never see it, which is why this is a classic hack."
+                    ),
+                ),
+                (
+                    "この転送を設定した覚えがなければ、.htaccess を正しいものに戻す前に専門家に相談してください。",
+                    "If you did not set this up, consider asking a professional before restoring .htaccess.",
+                ),
             );
             f.line = Some(line_of(m.start()));
             out.push(f);
@@ -318,15 +385,28 @@ fn check_server_config(path: &str, data: &[u8]) -> Vec<Finding> {
             .any(|e| exts.to_ascii_lowercase().contains(&format!(".{e}")))
         {
             let mut f = finding(
+                lang,
                 "config.image_as_php",
                 Severity::Critical,
                 path,
-                "画像の拡張子を PHP として動かす設定",
-                format!(
-                    "画像の拡張子（{}）を PHP として実行させる設定です。画像に見せかけた Web シェルを動かすための仕込みです。",
-                    exts.trim()
+                (
+                    "画像の拡張子を PHP として動かす設定",
+                    "Runs image files as PHP",
                 ),
-                "この行を設定した覚えがなければ、同じフォルダの画像ファイルの中身も確認してください。",
+                (
+                    format!(
+                        "画像の拡張子（{}）を PHP として実行させる設定です。画像に見せかけた Web シェルを動かすための仕込みです。",
+                        exts.trim()
+                    ),
+                    format!(
+                        "Image extensions ({}) are configured to execute as PHP, so a web shell disguised as an image can run.",
+                        exts.trim()
+                    ),
+                ),
+                (
+                    "この行を設定した覚えがなければ、同じフォルダの画像ファイルの中身も確認してください。",
+                    "If you did not add this line, also inspect the image files in the same folder.",
+                ),
             );
             f.line = Some(line_of(m.start()));
             out.push(f);
@@ -340,7 +420,10 @@ mod tests {
     use super::*;
 
     fn ids(path: &str, data: &[u8]) -> Vec<String> {
-        check(path, data).into_iter().map(|f| f.rule_id).collect()
+        check(path, data, Lang::Ja)
+            .into_iter()
+            .map(|f| f.rule_id)
+            .collect()
     }
 
     #[test]
@@ -377,7 +460,7 @@ mod tests {
     #[test]
     fn htaccess() {
         let h = b"# BEGIN\nphp_value auto_prepend_file /tmp/.x.php\nRewriteEngine On\nRewriteCond %{HTTP_REFERER} google [NC]\nRewriteRule ^(.*)$ http://spam.example/ [R=302,L]\nAddHandler application/x-httpd-php .png\n";
-        let f = check(".htaccess", h);
+        let f = check(".htaccess", h, Lang::Ja);
         let got: Vec<_> = f.iter().map(|f| (f.rule_id.as_str(), f.line)).collect();
         assert_eq!(
             got,
@@ -387,7 +470,7 @@ mod tests {
                 ("config.image_as_php", Some(6))
             ]
         );
-        assert!(check(".htaccess", b"php_value auto_prepend_file none\n").is_empty());
+        assert!(check(".htaccess", b"php_value auto_prepend_file none\n", Lang::Ja).is_empty());
     }
 
     #[test]

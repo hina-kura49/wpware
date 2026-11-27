@@ -3,7 +3,7 @@
 
 use crate::checksums::{FileHashes, Manifest, Store, Unavailable};
 use crate::deobf;
-use crate::finding::{Category, Finding, Severity};
+use crate::finding::{Category, Finding, Lang, Severity};
 use crate::heuristics::{self, Thresholds};
 use crate::locations;
 use crate::signatures::{SigMatch, Signatures};
@@ -29,6 +29,8 @@ pub struct Options {
     /// Extra YARA rules: `(origin, source)`.
     pub extra_rules: Vec<(String, String)>,
     pub thresholds: Thresholds,
+    /// Language of titles, reasons, next steps and notes.
+    pub lang: Lang,
 }
 
 impl Default for Options {
@@ -40,6 +42,7 @@ impl Default for Options {
             cache_dir: Store::default_cache_dir(),
             extra_rules: Vec::new(),
             thresholds: Thresholds::default(),
+            lang: Lang::Ja,
         }
     }
 }
@@ -61,6 +64,7 @@ pub struct Skipped {
 pub struct Report {
     pub tool: &'static str,
     pub version: &'static str,
+    pub lang: Lang,
     pub root: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wordpress: Option<WordPressInfo>,
@@ -96,11 +100,24 @@ enum Expect<'a> {
 
 pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
     let shown_root = root.display().to_string();
-    let root = root
-        .canonicalize()
-        .map_err(|e| anyhow::anyhow!("フォルダ {} を開けません: {e}", root.display()))?;
+    let l = opts.lang;
+    let root = root.canonicalize().map_err(|e| {
+        anyhow::anyhow!(
+            "{}",
+            l.pick(
+                format!("フォルダ {} を開けません: {e}", root.display()),
+                format!("cannot open folder {}: {e}", root.display())
+            )
+        )
+    })?;
     if !root.is_dir() {
-        anyhow::bail!("{} はフォルダではありません", root.display());
+        anyhow::bail!(
+            "{}",
+            l.pick(
+                format!("{} はフォルダではありません", root.display()),
+                format!("{} is not a folder", root.display())
+            )
+        );
     }
     let sigs = Signatures::new(&opts.extra_rules)?;
 
@@ -113,7 +130,10 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                 let path = e.path().map(|p| rel_path(&root, p)).unwrap_or_default();
                 skipped.push(Skipped {
                     path,
-                    reason: format!("読めませんでした: {e}"),
+                    reason: l.pick(
+                        format!("読めませんでした: {e}"),
+                        format!("could not read: {e}"),
+                    ),
                 });
                 continue;
             }
@@ -123,7 +143,12 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         if ft.is_symlink() {
             skipped.push(Skipped {
                 path: rel,
-                reason: "シンボリックリンクはたどりません".into(),
+                reason: l
+                    .pick(
+                        "シンボリックリンクはたどりません",
+                        "symbolic links are not followed",
+                    )
+                    .into(),
             });
             continue;
         }
@@ -144,18 +169,33 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
     let mut plugin_manifests: BTreeMap<String, Manifest> = BTreeMap::new();
 
     if opts.no_checksums {
-        notes
-            .push("--no-checksums が指定されたので、公式のファイルとの照合はしていません。".into());
+        notes.push(
+            l.pick(
+                "--no-checksums が指定されたので、公式のファイルとの照合はしていません。",
+                "Integrity check skipped because --no-checksums was given.",
+            )
+            .into(),
+        );
     } else {
         match &core {
             None => notes.push(
-                "wp-includes/version.php が見つからないか読めないので、WordPress 本体の照合はしていません。".into(),
+                l.pick(
+                    "wp-includes/version.php が見つからないか読めないので、WordPress 本体の照合はしていません。",
+                    "wp-includes/version.php is missing or unreadable, so WordPress core was not verified.",
+                )
+                .into(),
             ),
             Some(CoreInfo { version, locale }) => match store.core(version, locale) {
                 Ok(m) => core_manifest = Some(m),
-                Err(e) => notes.push(format!(
-                    "WordPress {version}（{locale}）の公式のチェックサムを取れませんでした: {}",
-                    unavailable_ja(&e)
+                Err(e) => notes.push(l.pick(
+                    format!(
+                        "WordPress {version}（{locale}）の公式のチェックサムを取れませんでした: {}",
+                        unavailable(&e, l)
+                    ),
+                    format!(
+                        "Could not get official checksums for WordPress {version} ({locale}): {}",
+                        unavailable(&e, l)
+                    ),
                 )),
             },
         }
@@ -165,18 +205,22 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                 Ok(m) => {
                     plugin_manifests.insert(p.slug, m);
                 }
-                Err(e) => unverified.push(format!(
-                    "{} {}（{}）",
-                    p.slug,
-                    p.version,
-                    unavailable_ja(&e)
+                Err(e) => unverified.push(l.pick(
+                    format!("{} {}（{}）", p.slug, p.version, unavailable(&e, l)),
+                    format!("{} {} ({})", p.slug, p.version, unavailable(&e, l)),
                 )),
             }
         }
         if !unverified.is_empty() {
-            notes.push(format!(
-                "次のプラグインは公式のチェックサムと照合できませんでした（有料のプラグインなど、wordpress.org に無いものは照合できません。中身の検査はしています）: {}",
-                unverified.join("、")
+            notes.push(l.pick(
+                format!(
+                    "次のプラグインは公式のチェックサムと照合できませんでした（有料のプラグインなど、wordpress.org に無いものは照合できません。中身の検査はしています）: {}",
+                    unverified.join("、")
+                ),
+                format!(
+                    "These plugins could not be verified against official checksums (plugins not hosted on wordpress.org, such as premium ones, cannot be; their content was still scanned): {}",
+                    unverified.join(", ")
+                ),
             ));
         }
     }
@@ -190,23 +234,38 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                 continue;
             }
             findings.push(integrity(
+                l,
                 "core.missing",
                 Severity::Info,
                 path,
-                "公式のファイルが無い",
-                "WordPress に入っているはずのファイルがありません。readme.html などを意図して消していることもあります。".into(),
-                "意図して消したものでなければ、WordPress を同じ版で入れ直すと戻せます。",
+                ("公式のファイルが無い", "Official file missing"),
+                (
+                    "WordPress に入っているはずのファイルがありません。readme.html などを意図して消していることもあります。".into(),
+                    "A file that ships with WordPress is missing. Some sites delete files such as readme.html on purpose.".into(),
+                ),
+                (
+                    "意図して消したものでなければ、WordPress を同じ版で入れ直すと戻せます。",
+                    "If it was not removed on purpose, reinstalling the same WordPress version restores it.",
+                ),
             ));
         }
         for e in &entries {
             if is_core_scope(&e.rel) && !m.files.contains_key(&e.rel) {
+                let ver = core.as_ref().map_or("", |c| c.version.as_str());
                 findings.push(integrity(
+                    l,
                     "core.unknown_file",
                     Severity::High,
                     &e.rel,
-                    "WordPress 本体のフォルダに公式に無いファイル",
-                    format!("このファイルは WordPress {} の公式のファイルの一覧にありません。本体のフォルダ（wp-admin・wp-includes・ルートの wp-*）にマルウェアを紛れ込ませる手口があります。", core.as_ref().map_or("", |c| c.version.as_str())),
-                    "中身を確認してください。心当たりがなければ、置かれた日時を控えたうえで専門家に相談してください。",
+                    ("WordPress 本体のフォルダに公式に無いファイル", "Unknown file in a WordPress core folder"),
+                    (
+                        format!("このファイルは WordPress {ver} の公式のファイルの一覧にありません。本体のフォルダ（wp-admin・wp-includes・ルートの wp-*）にマルウェアを紛れ込ませる手口があります。"),
+                        format!("This file is not part of WordPress {ver}. Hiding malware among core files (wp-admin, wp-includes, root wp-*) is a common trick."),
+                    ),
+                    (
+                        "中身を確認してください。心当たりがなければ、置かれた日時を控えたうえで専門家に相談してください。",
+                        "Inspect it. If you do not recognize it, note its timestamps and consider asking a professional.",
+                    ),
                 ));
             }
         }
@@ -242,7 +301,7 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
     let results: Vec<FileResult> = entries
         .par_iter()
         .map_init(
-            || sigs.scanner(),
+            || sigs.scanner(l),
             |scanner, e| {
                 let mut out = FileResult { findings: Vec::new(), official: false, skipped: None };
                 let data = match read_limited(&e.abs, opts.max_file_size) {
@@ -250,12 +309,18 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                     Ok(None) => {
                         out.skipped = Some(Skipped {
                             path: e.rel.clone(),
-                            reason: format!("{} バイトより大きいので読んでいません（--max-size で変えられます）", opts.max_file_size),
+                            reason: l.pick(
+                                format!("{} バイトより大きいので読んでいません（--max-size で変えられます）", opts.max_file_size),
+                                format!("larger than {} bytes, not read (see --max-size)", opts.max_file_size),
+                            ),
                         });
                         return out;
                     }
                     Err(err) => {
-                        out.skipped = Some(Skipped { path: e.rel.clone(), reason: format!("読めませんでした: {err}") });
+                        out.skipped = Some(Skipped {
+                            path: e.rel.clone(),
+                            reason: l.pick(format!("読めませんでした: {err}"), format!("could not read: {err}")),
+                        });
                         return out;
                     }
                 };
@@ -274,20 +339,34 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                         }
                         out.findings.push(match exp {
                             Expect::Core(_) => integrity(
+                                l,
                                 "core.modified",
                                 Severity::High,
                                 &e.rel,
-                                "WordPress 本体のファイルが書き換えられている",
-                                "中身が wordpress.org の公式のファイルと一致しません。本体のファイルは普通は書き換えないので、改ざんの可能性が高いです。".into(),
-                                "公式の同じ版のファイルと見比べ（差分を取り）、何が足されたか確認してください。",
+                                ("WordPress 本体のファイルが書き換えられている", "WordPress core file modified"),
+                                (
+                                    "中身が wordpress.org の公式のファイルと一致しません。本体のファイルは普通は書き換えないので、改ざんの可能性が高いです。".into(),
+                                    "The content differs from the official wordpress.org file. Core files are not normally edited, so tampering is likely.".into(),
+                                ),
+                                (
+                                    "公式の同じ版のファイルと見比べ（差分を取り）、何が足されたか確認してください。",
+                                    "Diff it against the official file of the same version to see what was added.",
+                                ),
                             ),
                             Expect::Plugin { slug, .. } => integrity(
+                                l,
                                 "plugin.modified",
                                 Severity::High,
                                 &e.rel,
-                                "プラグインのファイルが書き換えられている",
-                                format!("プラグイン {slug} のこのファイルが、wordpress.org で配っている同じ版のものと一致しません。"),
-                                "公式の同じ版と見比べ、何が足されたか確認してください。",
+                                ("プラグインのファイルが書き換えられている", "Plugin file modified"),
+                                (
+                                    format!("プラグイン {slug} のこのファイルが、wordpress.org で配っている同じ版のものと一致しません。"),
+                                    format!("This file differs from the {slug} release of the same version on wordpress.org."),
+                                ),
+                                (
+                                    "公式の同じ版と見比べ、何が足されたか確認してください。",
+                                    "Diff it against the official release to see what was added.",
+                                ),
                             ),
                         });
                     }
@@ -298,18 +377,22 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                             && locations::is_php_ext(&e.rel)
                         {
                             out.findings.push(integrity(
+                                l,
                                 "plugin.unknown_file",
                                 Severity::Medium,
                                 &e.rel,
-                                "プラグインに公式に無い PHP のファイル",
-                                format!("プラグイン {slug} の公式のファイルの一覧に無い PHP のファイルです。プラグインのフォルダに紛れ込ませた裏口の可能性があります。"),
-                                "中身を確認してください。",
+                                ("プラグインに公式に無い PHP のファイル", "Unknown PHP file in a plugin"),
+                                (
+                                    format!("プラグイン {slug} の公式のファイルの一覧に無い PHP のファイルです。プラグインのフォルダに紛れ込ませた裏口の可能性があります。"),
+                                    format!("This PHP file is not part of the official {slug} release. It may be a backdoor hidden in the plugin folder."),
+                                ),
+                                ("中身を確認してください。", "Inspect the file."),
                             ));
                         }
                     }
                 }
 
-                content_checks(&e.rel, &data, scanner, &opts.thresholds, &mut out.findings, &mut out.skipped);
+                content_checks(&e.rel, &data, scanner, &opts.thresholds, l, &mut out.findings, &mut out.skipped);
                 out
             },
         )
@@ -331,6 +414,7 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
     Ok(Report {
         tool: "wpware",
         version: env!("CARGO_PKG_VERSION"),
+        lang: l,
         root: shown_root,
         wordpress: core.map(|c| WordPressInfo {
             version: c.version,
@@ -349,10 +433,11 @@ fn content_checks(
     data: &[u8],
     scanner: &mut crate::signatures::SigScanner<'_>,
     thresholds: &Thresholds,
+    l: Lang,
     findings: &mut Vec<Finding>,
     skipped: &mut Option<Skipped>,
 ) {
-    findings.extend(locations::check(rel, data));
+    findings.extend(locations::check(rel, data, l));
 
     let line_at = |offset: usize| {
         data[..offset.min(data.len())]
@@ -364,11 +449,14 @@ fn content_checks(
 
     let first_sig = findings.len();
     match scanner.scan(data) {
-        Ok(hits) => findings.extend(hits.into_iter().map(|m| sig_finding(rel, m, line_at))),
+        Ok(hits) => findings.extend(hits.into_iter().map(|m| sig_finding(rel, m, l, line_at))),
         Err(e) => {
             *skipped = Some(Skipped {
                 path: rel.to_owned(),
-                reason: format!("YARA の検査が途中で止まりました: {e}"),
+                reason: l.pick(
+                    format!("YARA の検査が途中で止まりました: {e}"),
+                    format!("YARA scan stopped: {e}"),
+                ),
             })
         }
     }
@@ -389,21 +477,27 @@ fn content_checks(
     if !crossed.is_empty() {
         let mut parts = Vec::new();
         if crossed.contains(&"entropy") {
-            parts.push(format!(
-                "文字の偏り（エントロピー）が {:.2} と高い",
-                stats.entropy
+            parts.push(l.pick(
+                format!("文字の偏り（エントロピー）が {:.2} と高い", stats.entropy),
+                format!("high entropy ({:.2})", stats.entropy),
             ));
         }
         if crossed.contains(&"line") {
-            parts.push(format!(
-                "{} 行目が {} 文字と、とても長い",
-                stats.longest_line_no, stats.longest_line
+            parts.push(l.pick(
+                format!(
+                    "{} 行目が {} 文字と、とても長い",
+                    stats.longest_line_no, stats.longest_line
+                ),
+                format!(
+                    "line {} is {} characters long",
+                    stats.longest_line_no, stats.longest_line
+                ),
             ));
         }
         if crossed.contains(&"word") {
-            parts.push(format!(
-                "区切りの無い文字の並びが {} 文字続く",
-                stats.longest_word
+            parts.push(l.pick(
+                format!("区切りの無い文字の並びが {} 文字続く", stats.longest_word),
+                format!("an unbroken run of {} characters", stats.longest_word),
             ));
         }
         findings.push(Finding {
@@ -412,9 +506,12 @@ fn content_checks(
             severity: if crossed.len() >= 2 { Severity::Medium } else { Severity::Low },
             path: rel.to_owned(),
             line: crossed.contains(&"line").then_some(stats.longest_line_no),
-            title: "難読化されたコードの特徴".into(),
-            reason: format!("{}。中身を読めなくしたコードによく見られる特徴です（圧縮したライブラリなどでも出ることがあります）。", parts.join("、")),
-            next_step: "人の目で中身を確認してください。".into(),
+            title: l.pick("難読化されたコードの特徴", "Signs of obfuscated code").into(),
+            reason: l.pick(
+                format!("{}。中身を読めなくしたコードによく見られる特徴です（圧縮したライブラリなどでも出ることがあります）。", parts.join("、")),
+                format!("{}. Typical of code made unreadable on purpose (minified libraries can trigger this too).", capitalize(&parts.join(", "))),
+            ),
+            next_step: l.pick("人の目で中身を確認してください。", "Have a person review the content.").into(),
             deobfuscated: None,
         });
     }
@@ -441,8 +538,10 @@ fn content_checks(
         Some(f) => {
             if let Some(h) = &worst_hidden {
                 f.severity = f.severity.max(h.severity);
-                f.reason
-                    .push_str(&format!("ほどいた中身は「{}」にあたります。", h.title));
+                f.reason.push_str(&l.pick(
+                    format!("ほどいた中身は「{}」にあたります。", h.title),
+                    format!(" The unwrapped code matches: {}.", h.title),
+                ));
             }
             f.deobfuscated = Some(unwrapped);
         }
@@ -450,12 +549,18 @@ fn content_checks(
             let severity = worst_hidden
                 .as_ref()
                 .map_or(Severity::Medium, |h| h.severity.max(Severity::High));
-            let mut reason = format!(
-                "{n} 段の難読化（{}）を、実行せずにほどきました。",
-                unwrapped.layers.join(" → ")
+            let chain = unwrapped.layers.join(" → ");
+            let mut reason = l.pick(
+                format!("{n} 段の難読化（{chain}）を、実行せずにほどきました。"),
+                format!(
+                    "Unwrapped {n} layer(s) of obfuscation ({chain}) without executing anything."
+                ),
             );
             if let Some(h) = &worst_hidden {
-                reason.push_str(&format!("ほどいた中身は「{}」にあたります。", h.title));
+                reason.push_str(&l.pick(
+                    format!("ほどいた中身は「{}」にあたります。", h.title),
+                    format!(" The unwrapped code matches: {}.", h.title),
+                ));
             }
             findings.push(Finding {
                 rule_id: "deobf.layers".into(),
@@ -463,16 +568,21 @@ fn content_checks(
                 severity,
                 path: rel.to_owned(),
                 line: None,
-                title: "隠されたコード".into(),
+                title: l.pick("隠されたコード", "Hidden code").into(),
                 reason,
-                next_step: "ほどいた中身を確認してください。".into(),
+                next_step: l
+                    .pick(
+                        "ほどいた中身を確認してください。",
+                        "Review the unwrapped code.",
+                    )
+                    .into(),
                 deobfuscated: Some(unwrapped),
             });
         }
     }
 }
 
-fn sig_finding(rel: &str, m: SigMatch, line_at: impl Fn(usize) -> usize) -> Finding {
+fn sig_finding(rel: &str, m: SigMatch, l: Lang, line_at: impl Fn(usize) -> usize) -> Finding {
     Finding {
         rule_id: format!("yara.{}", m.rule),
         category: Category::Signature,
@@ -481,28 +591,39 @@ fn sig_finding(rel: &str, m: SigMatch, line_at: impl Fn(usize) -> usize) -> Find
         line: m.offset.map(line_at),
         title: m.title,
         reason: m.reason,
-        next_step: next_step_for(m.severity).into(),
+        next_step: next_step_for(m.severity, l).into(),
         deobfuscated: None,
     }
 }
 
-fn next_step_for(s: Severity) -> &'static str {
+fn next_step_for(s: Severity, l: Lang) -> &'static str {
     match s {
-        Severity::Critical => {
-            "Web シェル・裏口の可能性が高いです。ファイルを消す前に、サイトの丸ごとのバックアップとアクセスの記録を保存し、専門家に相談してください。"
-        }
-        Severity::High => "中身を確認してください。心当たりが無ければ専門家に相談してください。",
-        _ => "中身を確認してください。",
+        Severity::Critical => l.pick(
+            "Web シェル・裏口の可能性が高いです。ファイルを消す前に、サイトの丸ごとのバックアップとアクセスの記録を保存し、専門家に相談してください。",
+            "Likely a web shell or backdoor. Before deleting anything, take a full backup and keep the access logs, then consider asking a professional.",
+        ),
+        Severity::High => l.pick(
+            "中身を確認してください。心当たりが無ければ専門家に相談してください。",
+            "Inspect it. If you do not recognize it, consider asking a professional.",
+        ),
+        _ => l.pick("中身を確認してください。", "Inspect the file."),
     }
 }
 
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
 fn integrity(
+    l: Lang,
     rule_id: &str,
     severity: Severity,
     path: &str,
-    title: &str,
-    reason: String,
-    next: &str,
+    title: (&str, &str),
+    reason: (String, String),
+    next: (&str, &str),
 ) -> Finding {
     Finding {
         rule_id: rule_id.into(),
@@ -510,9 +631,9 @@ fn integrity(
         severity,
         path: path.into(),
         line: None,
-        title: title.into(),
-        reason,
-        next_step: next.into(),
+        title: l.pick(title.0, title.1).into(),
+        reason: l.pick(reason.0, reason.1),
+        next_step: l.pick(next.0, next.1).into(),
         deobfuscated: None,
     }
 }
@@ -526,13 +647,24 @@ fn is_core_scope(rel: &str) -> bool {
     !rel.contains('/') && rel.starts_with("wp-") && rel != "wp-config.php"
 }
 
-fn unavailable_ja(e: &Unavailable) -> String {
+fn unavailable(e: &Unavailable, l: Lang) -> String {
     match e {
-        Unavailable::NotCached => {
-            "--offline なので取りに行かず、手元にも保存されていませんでした".into()
-        }
-        Unavailable::Unknown => "wordpress.org にこの版の情報がありません".into(),
-        Unavailable::Error(s) => format!("通信か読み取りに失敗しました（{s}）"),
+        Unavailable::NotCached => l
+            .pick(
+                "--offline なので取りに行かず、手元にも保存されていませんでした",
+                "--offline is set and nothing is cached",
+            )
+            .into(),
+        Unavailable::Unknown => l
+            .pick(
+                "wordpress.org にこの版の情報がありません",
+                "wordpress.org does not know this version",
+            )
+            .into(),
+        Unavailable::Error(s) => l.pick(
+            format!("通信か読み取りに失敗しました（{s}）"),
+            format!("network or parse error ({s})"),
+        ),
     }
 }
 

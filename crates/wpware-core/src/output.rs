@@ -1,31 +1,48 @@
-//! Rendering a [`Report`] as Japanese text, JSON or SARIF 2.1.0.
+//! Rendering a [`Report`] as human-readable text (Japanese or English), JSON or SARIF 2.1.0.
 
-use crate::finding::Severity;
+use crate::finding::{Lang, Severity};
 use crate::scan::Report;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-/// Human-readable Japanese report. Findings below `min` are only counted.
+/// Human-readable report in the report's language. Findings below `min` are only counted.
 pub fn human(r: &Report, min: Severity, color: bool) -> String {
+    let l = r.lang;
     let mut s = String::new();
     let _ = writeln!(s, "WPware {} — {}", r.version, r.root);
     match &r.wordpress {
         Some(wp) => {
-            let _ = writeln!(s, "WordPress {}（{}）", wp.version, wp.locale);
+            let _ = writeln!(
+                s,
+                "{}",
+                l.pick(
+                    format!("WordPress {}（{}）", wp.version, wp.locale),
+                    format!("WordPress {} ({})", wp.version, wp.locale)
+                )
+            );
         }
-        None => s.push_str("WordPress の版は分かりませんでした\n"),
+        None => s.push_str(l.pick(
+            "WordPress の版は分かりませんでした\n",
+            "WordPress version unknown\n",
+        )),
     }
     let _ = writeln!(
         s,
-        "ファイル {} 件を調べました（うち {} 件は公式のファイルと一致したので、中身の検査を省きました）",
-        r.files_total, r.files_official
+        "{}",
+        l.pick(
+            format!("ファイル {} 件を調べました（うち {} 件は公式のファイルと一致したので、中身の検査を省きました）", r.files_total, r.files_official),
+            format!("Scanned {} files ({} matched official checksums and were set aside)", r.files_total, r.files_official),
+        )
     );
     s.push('\n');
 
     let shown: Vec<_> = r.findings.iter().filter(|f| f.severity >= min).collect();
     if shown.is_empty() {
-        s.push_str("怪しいファイルは見つかりませんでした。\n");
+        s.push_str(l.pick(
+            "怪しいファイルは見つかりませんでした。\n",
+            "No suspicious files found.\n",
+        ));
     }
     // Group by file, keeping the order of the most severe finding of each file.
     let mut groups: Vec<(&str, Vec<&crate::finding::Finding>)> = Vec::new();
@@ -40,13 +57,15 @@ pub fn human(r: &Report, min: Severity, color: bool) -> String {
         let _ = writeln!(
             s,
             "{} {}",
-            badge(top.severity, color),
+            badge(top.severity, l, color),
             paint(path, "1", color)
         );
         for f in items {
-            let line = f.line.map_or(String::new(), |l| format!("（{l} 行目）"));
+            let line = f.line.map_or(String::new(), |n| {
+                l.pick(format!("（{n} 行目）"), format!(" (line {n})"))
+            });
             let sev = if items.len() > 1 {
-                format!(" [{}]", f.severity.label_ja())
+                format!(" [{}]", f.severity.label(l))
             } else {
                 String::new()
             };
@@ -55,15 +74,21 @@ pub fn human(r: &Report, min: Severity, color: bool) -> String {
                 let _ = writeln!(s, "    {}", f.reason);
             }
             if let Some(u) = &f.deobfuscated {
-                let _ = writeln!(
-                    s,
-                    "    ほどいた中身: {} 段の難読化（{}）をほどくと{}:",
-                    u.layers.len(),
-                    u.layers.join(" → "),
-                    u.sink.as_deref().map_or(String::new(), |k| format!(
-                        "、{k} で実行される次のコードになります"
-                    )),
-                );
+                let n = u.layers.len();
+                let chain = u.layers.join(" → ");
+                let head = match (l, u.sink.as_deref()) {
+                    (Lang::Ja, Some(k)) => format!(
+                        "ほどいた中身: {n} 段の難読化（{chain}）をほどくと、{k} で実行される次のコードになります:"
+                    ),
+                    (Lang::Ja, None) => {
+                        format!("ほどいた中身: {n} 段の難読化（{chain}）をほどくと:")
+                    }
+                    (Lang::En, Some(k)) => {
+                        format!("Unwrapped {n} layer(s) ({chain}); this is the code passed to {k}:")
+                    }
+                    (Lang::En, None) => format!("Unwrapped {n} layer(s) ({chain}):"),
+                };
+                let _ = writeln!(s, "    {head}");
                 let _ = writeln!(s, "      {}", paint(&u.excerpt, "32", color));
             }
             let _ = writeln!(s, "    {}", paint(&format!("({})", f.rule_id), "2", color));
@@ -71,7 +96,7 @@ pub fn human(r: &Report, min: Severity, color: bool) -> String {
         let _ = writeln!(
             s,
             "  {} {}",
-            paint("→ 次にすること:", "36", color),
+            paint(l.pick("→ 次にすること:", "→ Next step:"), "36", color),
             top.next_step
         );
         s.push('\n');
@@ -92,39 +117,60 @@ pub fn human(r: &Report, min: Severity, color: bool) -> String {
     .map(|sev| {
         format!(
             "{} {}",
-            sev.label_ja(),
+            l.pick(sev.label_ja(), &sev.to_string()),
             counts.get(sev).copied().unwrap_or(0)
         )
     })
     .collect();
-    let _ = writeln!(s, "まとめ: {}", summary.join(" / "));
+    let _ = writeln!(
+        s,
+        "{} {}",
+        l.pick("まとめ:", "Summary:"),
+        summary.join(" / ")
+    );
     let hidden = r.findings.len() - shown.len();
     if hidden > 0 {
         let _ = writeln!(
             s,
-            "（{hidden} 件は --show で指定した深刻度より低いので省きました。--show info ですべて表示できます）"
+            "{}",
+            l.pick(
+                format!("（{hidden} 件は --show で指定した深刻度より低いので省きました。--show info ですべて表示できます）"),
+                format!("({hidden} below the --show level were hidden; use --show info to see everything)"),
+            )
         );
     }
     for n in &r.notes {
-        let _ = writeln!(s, "メモ: {n}");
+        let _ = writeln!(s, "{} {n}", l.pick("メモ:", "Note:"));
     }
     if !r.skipped.is_empty() {
-        let _ = writeln!(s, "調べていないファイル: {} 件", r.skipped.len());
+        let _ = writeln!(
+            s,
+            "{}",
+            l.pick(
+                format!("調べていないファイル: {} 件", r.skipped.len()),
+                format!("Not scanned: {} file(s)", r.skipped.len())
+            )
+        );
         for k in r.skipped.iter().take(20) {
             let _ = writeln!(s, "  - {}: {}", k.path, k.reason);
         }
         if r.skipped.len() > 20 {
+            let more = r.skipped.len() - 20;
             let _ = writeln!(
                 s,
-                "  …ほか {} 件（--json で全部見られます）",
-                r.skipped.len() - 20
+                "{}",
+                l.pick(
+                    format!("  …ほか {more} 件（--json で全部見られます）"),
+                    format!("  …and {more} more (see --json)")
+                )
             );
         }
     }
     if !shown.is_empty() {
-        s.push_str(
+        s.push_str(l.pick(
             "\n見つかったものには、正常なファイルの誤検知が混ざることがあります。ファイルを消す前に、まずバックアップを取ってください。判断に迷ったら、専門家に相談してください。\n",
-        );
+            "\nFindings can include false positives. Take a backup before deleting anything, and ask a professional if you are unsure.\n",
+        ));
     }
     s
 }
@@ -137,8 +183,8 @@ fn paint(text: &str, code: &str, color: bool) -> String {
     }
 }
 
-fn badge(sev: Severity, color: bool) -> String {
-    let label = format!("[{}]", sev.label_ja());
+fn badge(sev: Severity, l: Lang, color: bool) -> String {
+    let label = format!("[{}]", sev.label(l));
     let code = match sev {
         Severity::Critical => "1;97;41",
         Severity::High => "1;31",

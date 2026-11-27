@@ -2,10 +2,10 @@ use anyhow::Context as _;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use wpware_core::{Options, Severity, output, scan};
+use wpware_core::{Lang, Options, Severity, output, scan};
 
-/// WordPress のサイトに仕込まれた Web シェル・裏口・改ざんを探します。
-/// ファイルは読むだけで、PHP は実行しません。
+/// Find web shells, backdoors and tampering in a WordPress install.
+/// Read-only: files are never modified and PHP is never executed.
 #[derive(Parser)]
 #[command(name = "wpware", version, about, long_about = None)]
 struct Cli {
@@ -15,7 +15,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// WordPress のフォルダを調べる
+    /// Scan a WordPress folder
     Scan(ScanArgs),
 }
 
@@ -42,38 +42,47 @@ impl From<Level> for Severity {
 
 #[derive(clap::Args)]
 struct ScanArgs {
-    /// WordPress を置いたフォルダ（wp-config.php があるところ）
+    /// WordPress folder (the one containing wp-includes/)
     path: PathBuf,
-    /// 結果を JSON で出す
+    /// Output JSON
     #[arg(long, conflicts_with = "sarif")]
     json: bool,
-    /// 結果を SARIF（GitHub のコードスキャンの形式）で出す
+    /// Output SARIF 2.1.0 (GitHub code scanning)
     #[arg(long)]
     sarif: bool,
-    /// 結果を標準出力ではなくファイルに書く
+    /// Write the report to a file instead of stdout
     #[arg(short, long, value_name = "FILE")]
     output: Option<PathBuf>,
-    /// 通信しない（保存してあるチェックサムだけで照合する）
+    /// Never use the network; verify with cached checksums only
     #[arg(long)]
     offline: bool,
-    /// 公式のチェックサムとの照合をしない
+    /// Skip verification against official checksums
     #[arg(long)]
     no_checksums: bool,
-    /// チェックサムを保存するフォルダ
+    /// Checksum cache directory
     #[arg(long, value_name = "DIR")]
     cache_dir: Option<PathBuf>,
-    /// 追加の YARA のルールのファイル（何度でも指定できる）
+    /// Extra YARA rules file (repeatable)
     #[arg(long = "rules", value_name = "FILE")]
     rules: Vec<PathBuf>,
-    /// これより大きいファイルは読まない（バイト）
+    /// Skip files larger than this many bytes
     #[arg(long, value_name = "BYTES", default_value_t = 16 * 1024 * 1024)]
     max_size: u64,
-    /// この深刻度以上が見つかったら 0 以外で終わる
+    /// Exit non-zero when a finding at or above this severity exists
     #[arg(long, value_enum, default_value = "low")]
     fail_on: Level,
-    /// 人が読む結果に出す深刻度の下限
+    /// Lowest severity shown in the text report
     #[arg(long, value_enum, default_value = "low")]
     show: Level,
+    /// Language of the report: ja (Japanese) or en (English)
+    #[arg(long, value_enum, default_value = "ja")]
+    lang: LangArg,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum LangArg {
+    Ja,
+    En,
 }
 
 /// Exit codes: 0 = nothing at or above --fail-on, 1 = error,
@@ -94,18 +103,31 @@ fn run(args: ScanArgs) -> anyhow::Result<u8> {
         offline: args.offline,
         no_checksums: args.no_checksums,
         max_file_size: args.max_size,
+        lang: match args.lang {
+            LangArg::Ja => Lang::Ja,
+            LangArg::En => Lang::En,
+        },
         ..Options::default()
     };
     if let Some(dir) = args.cache_dir {
         opts.cache_dir = dir;
     }
     for path in &args.rules {
-        let src = std::fs::read_to_string(path)
-            .with_context(|| format!("ルールのファイル {} を読めません", path.display()))?;
+        let src = std::fs::read_to_string(path).with_context(|| {
+            opts.lang.pick(
+                format!("ルールのファイル {} を読めません", path.display()),
+                format!("cannot read rules file {}", path.display()),
+            )
+        })?;
         opts.extra_rules.push((path.display().to_string(), src));
     }
 
-    eprintln!("調べています: {}", args.path.display());
+    eprintln!(
+        "{} {}",
+        opts.lang.pick("調べています:", "Scanning:"),
+        args.path.display()
+    );
+    let lang = opts.lang;
     let report = scan(&args.path, &opts)?;
 
     let text = if args.json {
@@ -122,9 +144,12 @@ fn run(args: ScanArgs) -> anyhow::Result<u8> {
         }
     };
     match &args.output {
-        Some(p) => {
-            std::fs::write(p, text).with_context(|| format!("{} に書けません", p.display()))?
-        }
+        Some(p) => std::fs::write(p, text).with_context(|| {
+            lang.pick(
+                format!("{} に書けません", p.display()),
+                format!("cannot write {}", p.display()),
+            )
+        })?,
         None => print!("{text}"),
     }
     Ok(exit_code(report.max_severity(), args.fail_on.into()))
@@ -138,7 +163,7 @@ fn main() -> ExitCode {
     match result {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
-            eprintln!("エラー: {e:#}");
+            eprintln!("error: {e:#}");
             ExitCode::from(1)
         }
     }

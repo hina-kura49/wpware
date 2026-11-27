@@ -23,7 +23,7 @@ WordPress のフォルダを指定して動かすと、次の 3 つを順に行�
 3. 何重にも隠されたコードを **実行せずに** ほどいて、隠れていたコードが何をするのかを見せます。
 
 <p align="center">
-  <img src="docs/demo.gif" alt="wpware scan が .ico に隠れた Web シェルを見つけ、3 段の難読化をほどく様子" width="900">
+  <img src="docs/demo-ja.gif" alt="wpware scan が .ico に隠れた Web シェルを見つけ、3 段の難読化をほどく様子" width="900">
 </p>
 
 ## WPware の特長
@@ -139,7 +139,8 @@ wpware scan [オプション] <フォルダ>
 | `--rules <FILE>` | 自分の YARA のルールを足す。何度でも指定できます |
 | `--max-size <BYTES>` | これより大きいファイルは読まない（既定は 16 MiB）。読まなかったファイルは結果に書きます |
 | `--fail-on <LEVEL>` | この深刻度以上が見つかったら、0 以外で終わる（既定は `low`） |
-| `--show <LEVEL>` | 日本語の結果に出す深刻度の下限（既定は `low`） |
+| `--show <LEVEL>` | 文章の結果に出す深刻度の下限（既定は `low`） |
+| `--lang <ja\|en>` | 結果の言葉。題名・理由・次にすることを、どの形式でもこの言葉で出す（既定は `ja`。`en` で英語） |
 
 ### 終了コード
 
@@ -256,7 +257,6 @@ wpware scan /var/www/html --cache-dir ./wpware-cache --offline   # サーバー
 
 - [ ] プラグイン・テーマの脆弱性を、（名前, 版）で照合する（公開されたデータを使う）
 - [ ] 確認済みのものを除外するファイル（パス・ルール・中身のハッシュで照合する）
-- [ ] 英語の結果（`--lang en`）
 - [ ] ファイルを移してハッシュを記録する `quarantine`（隔離）のコマンドを、別に明示して作る
 
 ## 協力のしかた
@@ -273,7 +273,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo deny check
 ```
 
-デモの GIF は `vhs docs/demo.tape` で作り直せます。必要な準備は、台本のファイルの冒頭に書いてあります。
+デモの GIF は `vhs docs/demo-ja.tape`（英語版は `docs/demo-en.tape`）で作り直せます。必要な準備は、台本のファイルの冒頭に書いてあります。
 
 ## セキュリティ
 

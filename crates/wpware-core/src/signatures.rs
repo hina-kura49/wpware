@@ -1,6 +1,6 @@
 //! YARA rules, evaluated with the yara-x engine.
 
-use crate::finding::Severity;
+use crate::finding::{Lang, Severity};
 use std::time::Duration;
 use yara_x::{Compiler, MetaValue, Rules, Scanner, SourceCode};
 
@@ -41,17 +41,18 @@ impl Signatures {
         Ok(Self { rules: c.build() })
     }
 
-    pub fn scanner(&self) -> SigScanner<'_> {
+    pub fn scanner(&self, lang: Lang) -> SigScanner<'_> {
         let mut s = Scanner::new(&self.rules);
         s.set_timeout(Duration::from_secs(20));
         s.max_matches_per_pattern(16);
-        SigScanner { inner: s }
+        SigScanner { inner: s, lang }
     }
 }
 
 /// A per-thread scanner.
 pub struct SigScanner<'r> {
     inner: Scanner<'r>,
+    lang: Lang,
 }
 
 impl SigScanner<'_> {
@@ -62,14 +63,26 @@ impl SigScanner<'_> {
             let mut severity = Severity::Medium;
             let mut title = r.identifier().to_owned();
             let mut reason = String::new();
+            let (mut title_en, mut reason_en) = (None, None);
             for (k, v) in r.metadata() {
                 if let MetaValue::String(s) = v {
                     match k {
                         "severity" => severity = Severity::parse(s).unwrap_or(Severity::Medium),
                         "title" => title = s.to_owned(),
                         "reason" => reason = s.to_owned(),
+                        "title_en" => title_en = Some(s.to_owned()),
+                        "reason_en" => reason_en = Some(s.to_owned()),
                         _ => {}
                     }
+                }
+            }
+            if self.lang == Lang::En {
+                // User rules without English metadata fall back to whatever they have.
+                if let Some(t) = title_en {
+                    title = t;
+                }
+                if let Some(r) = reason_en {
+                    reason = r;
                 }
             }
             let offset = r
@@ -99,7 +112,7 @@ mod tests {
 
     fn rules_hit(src: &str) -> Vec<String> {
         let sigs = Signatures::new(&[]).unwrap();
-        let mut s = sigs.scanner();
+        let mut s = sigs.scanner(Lang::Ja);
         let mut v: Vec<_> = s
             .scan(src.as_bytes())
             .unwrap()
@@ -165,7 +178,7 @@ mod tests {
             "rule my_rule { strings: $a = \"zzz-marker\" condition: $a }".to_owned(),
         )];
         let sigs = Signatures::new(&extra).unwrap();
-        let hits = sigs.scanner().scan(b"..zzz-marker..").unwrap();
+        let hits = sigs.scanner(Lang::Ja).scan(b"..zzz-marker..").unwrap();
         assert_eq!(hits[0].rule, "user0.my_rule");
     }
 }

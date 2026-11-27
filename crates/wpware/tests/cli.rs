@@ -240,6 +240,39 @@ fn human_output_is_japanese() {
 }
 
 #[test]
+fn english_report() {
+    let (site, cache) = fixture();
+    let out = Command::cargo_bin("wpware")
+        .unwrap()
+        .args(["scan", "--offline", "--lang", "en", "--cache-dir"])
+        .arg(cache.path())
+        .arg(site.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("WordPress 9.0.0-test (ja)"), "{text}");
+    assert!(
+        text.contains("[CRITICAL] wp-content/uploads/2024/01/cache.ico\n"),
+        "{text}"
+    );
+    assert!(text.contains("Decoded string executed as code"), "{text}");
+    assert!(
+        text.contains("Unwrapped 3 layer(s) (str_rot13 → gzinflate → base64_decode)"),
+        "{text}"
+    );
+    assert!(text.contains("WordPress core file modified"), "{text}");
+    assert!(text.contains("Summary: critical"), "{text}");
+    // No Japanese should leak into the English report.
+    assert!(
+        !text
+            .chars()
+            .any(|c| ('\u{3040}'..='\u{30ff}').contains(&c)
+                || ('\u{4e00}'..='\u{9fff}').contains(&c)),
+        "{text}"
+    );
+}
+
+#[test]
 fn sarif_is_well_formed() {
     let (site, cache) = fixture();
     let out = Command::cargo_bin("wpware")

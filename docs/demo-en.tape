@@ -3,11 +3,11 @@
 #   WPWARE_BIN=<dir containing the wpware binary> \
 #   WPWARE_XDG=<dir whose wpware/ subfolder holds cached checksums> \
 #   WPWARE_DEMO=<dir containing ./public_html> \
-#   vhs docs/demo.tape
+#   vhs docs/demo-en.tape   (or docs/demo-ja.tape)
 #
 # ./public_html is a stock WordPress install with harmless, synthetic tampering
 # added by hand (no real malware). The font is HackGen Console, which covers Japanese.
-Output docs/demo.gif
+Output docs/demo-en.gif
 
 Set Shell "bash"
 Set FontSize 16
@@ -29,7 +29,7 @@ Sleep 600ms
 Type "# Scan a WordPress folder. Read-only: nothing is changed and PHP is never executed."
 Sleep 400ms
 Enter
-Type "wpware scan ./public_html --show critical"
+Type "wpware scan ./public_html --lang en --show critical"
 Sleep 500ms
 Enter
 Sleep 9s
