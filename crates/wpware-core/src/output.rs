@@ -139,6 +139,22 @@ pub fn human(r: &Report, min: Severity, color: bool) -> String {
             )
         );
     }
+    if !r.suppressed.is_empty() {
+        let _ = writeln!(
+            s,
+            "{}",
+            l.pick(
+                format!(
+                    "（{} 件は除外のファイルで除外しました。一覧は --json で見られます）",
+                    r.suppressed.len()
+                ),
+                format!(
+                    "({} silenced by the ignore file; see --json for the list)",
+                    r.suppressed.len()
+                ),
+            )
+        );
+    }
     for n in &r.notes {
         let _ = writeln!(s, "{} {n}", l.pick("メモ:", "Note:"));
     }

@@ -324,3 +324,80 @@ fn missing_folder_is_an_error() {
         .assert()
         .code(1);
 }
+
+#[test]
+fn ignore_file_round_trip() {
+    let (site, cache) = fixture();
+    let ignore = tempfile::NamedTempFile::new().unwrap();
+
+    // 1. Emit a template for every current finding.
+    let out = Command::cargo_bin("wpware")
+        .unwrap()
+        .args([
+            "scan",
+            "--offline",
+            "--show",
+            "info",
+            "--emit-ignore",
+            "--cache-dir",
+        ])
+        .arg(cache.path())
+        .arg(site.path())
+        .output()
+        .unwrap();
+    let template = String::from_utf8(out.stdout).unwrap();
+    assert!(template.contains("[[ignore]]"), "{template}");
+    // Reasons must be filled in by a person; simulate that.
+    std::fs::write(
+        ignore.path(),
+        template.replace("TODO: explain why this is fine", "reviewed"),
+    )
+    .unwrap();
+
+    // 2. With the ignore file, everything is silenced and the exit code is 0.
+    let run = |site: &Path| {
+        let out = Command::cargo_bin("wpware")
+            .unwrap()
+            .args(["scan", "--offline", "--json", "--ignore-file"])
+            .arg(ignore.path())
+            .arg("--cache-dir")
+            .arg(cache.path())
+            .arg(site)
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        (v, out.status.code().unwrap())
+    };
+    let (v, code) = run(site.path());
+    assert_eq!(code, 0, "{v:#}");
+    assert!(v["findings"].as_array().unwrap().is_empty(), "{v:#}");
+    assert!(!v["suppressed"].as_array().unwrap().is_empty());
+
+    // 3. Changing a silenced file brings its finding back (sha256 is pinned).
+    write(
+        site.path(),
+        ".htaccess",
+        b"php_value auto_prepend_file /tmp/.other.php\n",
+    );
+    let (v, code) = run(site.path());
+    assert_eq!(code, 3, "{v:#}");
+    assert_eq!(rule_ids_for(&v, ".htaccess"), ["config.auto_prepend_file"]);
+}
+
+#[test]
+fn invalid_ignore_file_is_an_error() {
+    let site = tempfile::tempdir().unwrap();
+    let ignore = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        ignore.path(),
+        "[[ignore]]\nrule = \"*\"\nreason = \"everything\"\n",
+    )
+    .unwrap();
+    Command::cargo_bin("wpware")
+        .unwrap()
+        .args(["scan", "--no-checksums", "--ignore-file"])
+        .arg(ignore.path())
+        .arg(site.path())
+        .assert()
+        .code(1);
+}

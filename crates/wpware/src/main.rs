@@ -74,6 +74,12 @@ struct ScanArgs {
     /// Lowest severity shown in the text report
     #[arg(long, value_enum, default_value = "low")]
     show: Level,
+    /// Ignore file (TOML) listing reviewed findings to silence
+    #[arg(long, value_name = "FILE")]
+    ignore_file: Option<PathBuf>,
+    /// Print an ignore-file template for the current findings instead of the report
+    #[arg(long, conflicts_with_all = ["json", "sarif"])]
+    emit_ignore: bool,
     /// Language of the report: ja (Japanese) or en (English)
     #[arg(long, value_enum, default_value = "ja")]
     lang: LangArg,
@@ -127,10 +133,46 @@ fn run(args: ScanArgs) -> anyhow::Result<u8> {
         opts.lang.pick("調べています:", "Scanning:"),
         args.path.display()
     );
+    if let Some(path) = &args.ignore_file {
+        let src = std::fs::read_to_string(path).with_context(|| {
+            opts.lang.pick(
+                format!("除外のファイル {} を読めません", path.display()),
+                format!("cannot read ignore file {}", path.display()),
+            )
+        })?;
+        let list = wpware_core::ignore::IgnoreList::parse(&src).map_err(|e| {
+            anyhow::anyhow!(
+                "{}: {e}",
+                opts.lang.pick(
+                    format!(
+                        "除外のファイル {} の書き方が正しくありません",
+                        path.display()
+                    ),
+                    format!("invalid ignore file {}", path.display()),
+                )
+            )
+        })?;
+        // An ignore file inside the scanned folder could have been planted by an attacker.
+        if let (Ok(f), Ok(root)) = (path.canonicalize(), args.path.canonicalize())
+            && f.starts_with(&root)
+        {
+            eprintln!(
+                "{}",
+                opts.lang.pick(
+                    "注意: 除外のファイルが、調べるフォルダの中にあります。攻撃者に書き換えられていないか確かめてください。",
+                    "warning: the ignore file is inside the scanned folder; make sure an attacker has not edited it.",
+                )
+            );
+        }
+        opts.ignore = Some(std::sync::Arc::new(list));
+    }
+
     let lang = opts.lang;
     let report = scan(&args.path, &opts)?;
 
-    let text = if args.json {
+    let text = if args.emit_ignore {
+        wpware_core::ignore::template(&report.findings)
+    } else if args.json {
         output::json(&report)
     } else if args.sarif {
         output::sarif(&report)

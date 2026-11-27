@@ -121,6 +121,9 @@ pub struct Finding {
     /// 1-based line number, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
+    /// SHA-256 of the file content, when the file was read (used by ignore files).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
     /// Short title (Japanese).
     pub title: String,
     /// Why this was flagged (Japanese).

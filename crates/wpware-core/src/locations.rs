@@ -113,6 +113,7 @@ fn finding(
         severity,
         path: path.to_owned(),
         line: None,
+        sha256: None,
         title: lang.pick(title.0, title.1).to_owned(),
         reason: lang.pick(reason.0, reason.1),
         next_step: lang.pick(next.0, next.1).to_owned(),

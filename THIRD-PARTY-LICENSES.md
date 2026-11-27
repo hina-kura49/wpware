@@ -2,7 +2,7 @@
 
 WPware includes the following third-party crates. Their licenses are reproduced below.
 
-- MIT License (183)
+- MIT License (189)
 - Apache License 2.0 (27)
 - ISC License (23)
 - BSD 3-Clause "New" or "Revised" License (4)
@@ -3301,6 +3301,11 @@ Used by:
 - colorchoice 1.0.5
 - is_terminal_polyfill 1.70.2
 - once_cell_polyfill 1.70.2
+- serde_spanned 1.1.3
+- toml 1.2.3+spec-1.1.0
+- toml_datetime 1.1.3+spec-1.1.0
+- toml_parser 1.1.7+spec-1.1.0
+- toml_writer 1.2.0+spec-1.1.0
 
 ```
 Copyright (c) Individual contributors
@@ -3695,8 +3700,8 @@ SOFTWARE.
 ## MIT License
 
 Used by:
-- wpware 0.1.0
-- wpware-core 0.1.0
+- wpware 0.1.1
+- wpware-core 0.1.1
 - ascii_tree 0.1.1
 - libm 0.2.16
 - r-efi 6.0.0
@@ -3996,6 +4001,34 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+```
+---
+
+## MIT License
+
+Used by:
+- winnow 1.0.5
+
+```
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ```
 ---

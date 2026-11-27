@@ -127,6 +127,8 @@ wpware scan [OPTIONS] <PATH>
 | `--max-size <BYTES>` | Skip files larger than this (default 16 MiB). Skipped files are listed in the report. |
 | `--fail-on <LEVEL>` | Lowest severity that makes the exit code non-zero (default `low`). |
 | `--show <LEVEL>` | Lowest severity printed in the text report (default `low`). |
+| `--ignore-file <FILE>` | Silence reviewed findings listed in a TOML file. See [Ignoring reviewed findings](#ignoring-reviewed-findings). |
+| `--emit-ignore` | Print an ignore-file template for the current findings instead of the report. |
 | `--lang <ja\|en>` | Language of titles, reasons and next steps, in every output format (default `ja`). |
 
 ### Exit codes
@@ -158,6 +160,29 @@ wpware scan [OPTIONS] <PATH>
   }
 }
 ```
+
+### Ignoring reviewed findings
+
+Some findings are expected on a given site, for example a file your hosting provider puts in `mu-plugins`. Once you have checked such a finding, list it in an ignore file so that only new problems show up:
+
+```sh
+wpware scan /var/www/html --emit-ignore > wpware-ignore.toml   # template for current findings
+$EDITOR wpware-ignore.toml                                       # keep only what you reviewed, fill in reasons
+wpware scan /var/www/html --ignore-file wpware-ignore.toml
+```
+
+```toml
+[[ignore]]
+rule = "location.mu_plugin"                    # rule ID, or "*"
+path = "wp-content/mu-plugins/hosting-*.php"   # glob: *, **, ?
+sha256 = "9f86d081884c7d65…"                   # optional, recommended
+reason = "Installed by the hosting provider"    # required
+```
+
+- An entry applies only when **every** field it sets matches.
+- With `sha256`, the entry stops applying as soon as the file changes, so a reviewed file that gets tampered with later shows up again. `--emit-ignore` pins it for you.
+- Silenced findings are not lost. The text report shows how many there were, and `--json` lists them under `suppressed`.
+- **Keep the ignore file outside the site.** WPware never loads one from the scanned folder on its own, and it warns if you pass one that lives there, because an attacker who can write to the site could use it to hide their files.
 
 ### Nightly cron
 
@@ -264,7 +289,6 @@ The detection engine is [YARA-X](https://github.com/VirusTotal/yara-x) (BSD-3-Cl
 ## Roadmap
 
 - [ ] Plugin and theme vulnerability lookup by `(slug, version)`, using an open data source
-- [ ] An allowlist file for known-good findings, matched by path, rule and content hash
 - [ ] A separate, explicit `quarantine` command that moves files and records hashes
 
 ## Contributing

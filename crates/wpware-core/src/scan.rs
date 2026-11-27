@@ -5,6 +5,7 @@ use crate::checksums::{FileHashes, Manifest, Store, Unavailable};
 use crate::deobf;
 use crate::finding::{Category, Finding, Lang, Severity};
 use crate::heuristics::{self, Thresholds};
+use crate::ignore::{IgnoreList, Suppressed};
 use crate::locations;
 use crate::signatures::{SigMatch, Signatures};
 use crate::wp::{self, CoreInfo};
@@ -31,6 +32,8 @@ pub struct Options {
     pub thresholds: Thresholds,
     /// Language of titles, reasons, next steps and notes.
     pub lang: Lang,
+    /// Reviewed findings to silence.
+    pub ignore: Option<std::sync::Arc<IgnoreList>>,
 }
 
 impl Default for Options {
@@ -43,6 +46,7 @@ impl Default for Options {
             extra_rules: Vec::new(),
             thresholds: Thresholds::default(),
             lang: Lang::Ja,
+            ignore: None,
         }
     }
 }
@@ -75,6 +79,9 @@ pub struct Report {
     pub notes: Vec<String>,
     pub skipped: Vec<Skipped>,
     pub findings: Vec<Finding>,
+    /// Findings silenced by the ignore file (kept for auditing).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub suppressed: Vec<Suppressed>,
 }
 
 impl Report {
@@ -393,6 +400,12 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                 }
 
                 content_checks(&e.rel, &data, scanner, &opts.thresholds, l, &mut out.findings, &mut out.skipped);
+                if !out.findings.is_empty() {
+                    let sha = hex::encode(Sha256::digest(&data));
+                    for f in &mut out.findings {
+                        f.sha256 = Some(sha.clone());
+                    }
+                }
                 out
             },
         )
@@ -404,6 +417,10 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         findings.extend(r.findings);
         skipped.extend(r.skipped);
     }
+    let (mut findings, suppressed) = match &opts.ignore {
+        Some(list) => list.apply(findings),
+        None => (findings, Vec::new()),
+    };
     findings.sort_by(|a, b| {
         b.severity
             .cmp(&a.severity)
@@ -425,6 +442,7 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         notes,
         skipped,
         findings,
+        suppressed,
     })
 }
 
@@ -506,6 +524,7 @@ fn content_checks(
             severity: if crossed.len() >= 2 { Severity::Medium } else { Severity::Low },
             path: rel.to_owned(),
             line: crossed.contains(&"line").then_some(stats.longest_line_no),
+            sha256: None,
             title: l.pick("難読化されたコードの特徴", "Signs of obfuscated code").into(),
             reason: l.pick(
                 format!("{}。中身を読めなくしたコードによく見られる特徴です（圧縮したライブラリなどでも出ることがあります）。", parts.join("、")),
@@ -568,6 +587,7 @@ fn content_checks(
                 severity,
                 path: rel.to_owned(),
                 line: None,
+                sha256: None,
                 title: l.pick("隠されたコード", "Hidden code").into(),
                 reason,
                 next_step: l
@@ -589,6 +609,7 @@ fn sig_finding(rel: &str, m: SigMatch, l: Lang, line_at: impl Fn(usize) -> usize
         severity: m.severity,
         path: rel.to_owned(),
         line: m.offset.map(line_at),
+        sha256: None,
         title: m.title,
         reason: m.reason,
         next_step: next_step_for(m.severity, l).into(),
@@ -631,6 +652,7 @@ fn integrity(
         severity,
         path: path.into(),
         line: None,
+        sha256: None,
         title: l.pick(title.0, title.1).into(),
         reason: l.pick(reason.0, reason.1),
         next_step: l.pick(next.0, next.1).into(),
