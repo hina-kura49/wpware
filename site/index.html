@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WPware — find web shells and backdoors in WordPress, without running them</title>
+  <meta name="description" content="WPware is a free, read-only WordPress malware scanner. It checks files against official wordpress.org checksums, finds web shells and backdoors with YARA-X rules, and unwraps obfuscated PHP without executing it. One binary for Linux, macOS and Windows.">
+  <link rel="canonical" href="https://hina-kura49.github.io/wpware/">
+  <meta name="theme-color" content="#2271b1">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="WPware">
+  <meta property="og:title" content="WPware — find what was planted in your WordPress">
+  <meta property="og:description" content="Read-only WordPress malware scanner: official checksums, YARA-X rules for web shells and backdoors, and static deobfuscation. Never executes PHP.">
+  <meta property="og:url" content="https://hina-kura49.github.io/wpware/">
+  <meta property="og:image" content="https://hina-kura49.github.io/wpware/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="WPware — find what was planted in your WordPress, without running a line of it">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="WPware — find what was planted in your WordPress">
+  <meta name="twitter:description" content="Read-only WordPress malware scanner. Official checksums, YARA-X rules, static deobfuscation. Never executes PHP.">
+  <meta name="twitter:image" content="https://hina-kura49.github.io/wpware/assets/og.png">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "WPware",
+    "applicationCategory": "SecurityApplication",
+    "operatingSystem": "Linux, macOS, Windows",
+    "softwareVersion": "1.0.0",
+    "license": "https://opensource.org/licenses/MIT",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "downloadUrl": "https://github.com/hina-kura49/wpware/releases/latest",
+    "url": "https://hina-kura49.github.io/wpware/"
+  }
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/icon.svg" alt="" width="30" height="30">WPware</a>
+    <nav class="nav" aria-label="Main">
+      <a href="#use-cases">Use cases</a>
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#install">Install</a>
+      <a href="#faq">FAQ</a>
+      <a class="gh" href="https://github.com/hina-kura49/wpware" aria-label="WPware on GitHub">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        GitHub
+      </a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <!-- Hero -->
+  <div class="hero" id="top">
+    <div class="wrap">
+      <div class="hero-grid">
+        <div>
+          <span class="eyebrow">v1.0.0 · free and open source</span>
+          <h1>Find what was planted in your WordPress, <span class="hl">without running a line of it.</span></h1>
+          <p class="lede">WPware scans a WordPress folder for web shells, backdoors and tampering. It compares every file with the official wordpress.org checksums, and unwraps obfuscated PHP so you can read the real payload. One binary. Read-only.</p>
+          <div class="cta">
+            <a class="btn btn-primary" id="download-btn" href="#install"
+               data-base="https://github.com/hina-kura49/wpware/releases/latest/download/" data-prefix="wpware">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16"/></svg>
+              <span class="label">Download</span>
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/hina-kura49/wpware">View on GitHub</a>
+          </div>
+          <p class="cta-note" id="download-note"><span class="detected">Linux, macOS and Windows</span> · <a href="#install">Other platforms</a> · MIT or Apache-2.0</p>
+
+          <div class="code wrap-lines" data-tabs>
+            <div class="code-head" role="tablist" aria-label="Install command">
+              <button class="tab" role="tab" id="t-oneliner" aria-controls="p-oneliner" aria-selected="true">Linux one-liner</button>
+              <button class="tab" role="tab" id="t-cargo" aria-controls="p-cargo" aria-selected="false" tabindex="-1">Cargo</button>
+              <button class="tab" role="tab" id="t-run" aria-controls="p-run" aria-selected="false" tabindex="-1">Scan</button>
+            </div>
+            <pre id="p-oneliner" role="tabpanel" aria-labelledby="t-oneliner"><code>curl -fsSL https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-x86_64.tar.gz | tar -xz wpware && sudo install wpware /usr/local/bin/</code></pre>
+            <pre id="p-cargo" role="tabpanel" aria-labelledby="t-cargo" hidden><code>cargo install --locked --git https://github.com/hina-kura49/wpware wpware</code></pre>
+            <pre id="p-run" role="tabpanel" aria-labelledby="t-run" hidden><code>wpware scan /var/www/html --lang en</code></pre>
+            <button class="copy" type="button">Copy</button>
+          </div>
+        </div>
+        <div>
+          <div class="video-frame">
+            <video src="assets/promo.mp4" poster="assets/poster.jpg" autoplay muted loop playsinline preload="metadata"
+                   aria-label="WPware scanning a WordPress folder: it flags a modified core file, PHP in uploads and an .htaccess auto_prepend_file, then unpacks base64, gzinflate and rot13 layers without running the code"></video>
+          </div>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><b>0 false positives</b><span>in 19,621 files of stock WordPress 7.1.5 with five popular plugins</span></div>
+        <div class="stat"><b>1 static binary</b><span>No PHP, Python or database. Linux, macOS and Windows.</span></div>
+        <div class="stat"><b>Text · JSON · SARIF</b><span>Clear reports for people, and formats for scripts and GitHub code scanning</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Use cases -->
+  <section id="use-cases" class="alt">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">When you'll use it</div>
+        <h2>Four moments where WPware pays off</h2>
+        <p>WPware is built for the person who gets the call when a WordPress site goes wrong, and for the people who would rather know before that call comes.</p>
+      </div>
+      <div class="grid-2">
+        <article class="card scenario">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M10 14L21 3M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/></svg></div>
+          <div class="when">Incident response</div>
+          <h3>A client says their site redirects to spam</h3>
+          <p>Visitors from Google land on a pharmacy page, but the owner sees nothing wrong. Copy the site or SSH in and scan it. In about a minute you see the changed core files, the <code>.htaccess</code> rule that only redirects search-engine visitors, and the decoded backdoor in <code>uploads</code> that wrote it.</p>
+          <div class="code single"><pre><code>wpware scan ./client-site --lang en</code></pre><button class="copy" type="button">Copy</button></div>
+        </article>
+        <article class="card scenario">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg></div>
+          <div class="when">After a disclosure</div>
+          <h3>A plugin you run just had a vulnerability disclosed</h3>
+          <p>You updated it. But were you hit before the patch? WPware checks wordpress.org plugins against the official files for their exact version, and flags PHP that should not be there. You find out whether to start incident response or move on.</p>
+          <div class="code single"><pre><code>wpware scan /var/www/html --lang en --show high</code></pre><button class="copy" type="button">Copy</button></div>
+        </article>
+        <article class="card scenario">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+          <div class="when">Monitoring</div>
+          <h3>A nightly cron check that exits non-zero</h3>
+          <p>Run it from cron with <code>--fail-on high</code>. It exits with a non-zero code only when something serious shows up, so you get an email on the night a web shell is planted, and silence on every other night.</p>
+          <div class="code single"><pre><code>0 3 * * * wpware scan /var/www/html --lang en --fail-on high &gt; /tmp/wpware.txt || mail -s "WPware: check $(hostname)" you@example.com &lt; /tmp/wpware.txt</code></pre><button class="copy" type="button">Copy</button></div>
+        </article>
+        <article class="card scenario">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg></div>
+          <div class="when">CI and code scanning</div>
+          <h3>Feed SARIF to GitHub code scanning</h3>
+          <p>If your site lives in a Git repository, the bundled GitHub Action writes SARIF and uploads it. New findings show up under <b>Security → Code scanning</b> on every push, next to your other alerts.</p>
+          <div class="code single"><pre><code>- uses: hina-kura49/wpware@v1
+  with:
+    path: public_html
+    fail-on: high</code></pre><button class="copy" type="button">Copy</button></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section id="features">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Features</div>
+        <h2>Quiet on clean sites. Specific on infected ones.</h2>
+        <p>Every finding says which file, why it is suspicious, and what to do next.</p>
+      </div>
+      <div class="grid-3">
+        <article class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg></div>
+          <h3>Official checksums first</h3>
+          <p>Core files and wordpress.org plugins are compared with the official checksums for your exact version and locale. Untouched files are set aside, so only what changed is left.</p>
+        </article>
+        <article class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div>
+          <h3>Web shells and backdoors</h3>
+          <p>Built-in YARA-X rules catch request data passed to <code>system</code> or <code>eval</code>, request-triggered admin logins, file-manager shells and PHP hidden in images. Add your own rules with <code>--rules</code>.</p>
+        </article>
+        <article class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg></div>
+          <h3>Suspicious places</h3>
+          <p>PHP in <code>uploads</code>, <code>auto_prepend_file</code> in <code>.htaccess</code> or <code>.user.ini</code>, images run as PHP, search-engine-only redirects, <code>mu-plugins</code>, and names like <code>wp-c0nfig.php</code>.</p>
+        </article>
+        <article class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg></div>
+          <h3>Static deobfuscation</h3>
+          <p>Layers of <code>base64_decode</code>, <code>gzinflate</code>, <code>str_rot13</code> and friends are undone in Rust, one by one, and the result is scanned again. You see <code>system($_POST['c']);</code>, not just "obfuscated code".</p>
+        </article>
+        <article class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></div>
+          <h3>Reports people can act on</h3>
+          <p>Readable reports in English (<code>--lang en</code>) or Japanese, grouped by file and colored by severity. <code>--json</code> and <code>--sarif</code> carry the same results for tools.</p>
+        </article>
+        <article class="card">
+          <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></div>
+          <h3>Made for automation</h3>
+          <p>Exit codes follow severity (0 clean, 2 low/medium, 3 high, 4 critical). Reviewed findings can be silenced with a hash-pinned ignore file. Works offline with cached checksums.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- How it works -->
+  <section id="how" class="alt">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">How it works</div>
+        <h2>Cheapest checks first, then dig into what is left</h2>
+      </div>
+      <ol class="steps">
+        <li><h3>Integrity</h3><p>Reads the version from <code>wp-includes/version.php</code> as text and fetches the matching checksums from api.wordpress.org.</p></li>
+        <li><h3>Location</h3><p>Looks at where files live and what they are called: uploads, <code>.htaccess</code>, mu-plugins, look-alike names.</p></li>
+        <li><h3>Signatures</h3><p>Runs YARA-X rules for the shapes web shells take, built into the binary.</p></li>
+        <li><h3>Heuristics</h3><p>Flags packed code: very long lines, high entropy, long runs without a word break.</p></li>
+        <li><h3>Deobfuscation</h3><p>Evaluates decoders on string literals, layer by layer, and scans the decoded code again.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- Safety -->
+  <section id="safety">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Safety</div>
+        <h2>Safe to point at an infected site</h2>
+        <p>A scanner that runs inside the compromised site, or executes its code, can be fooled or turned against you. WPware does neither.</p>
+      </div>
+      <div class="safety">
+        <ul class="checklist">
+          <li><span><b>Read-only.</b> Files are only opened for reading. Nothing is written, moved or deleted.</span></li>
+          <li><span><b>Never executes PHP.</b> No <code>eval</code>, no <code>include</code>, no PHP interpreter. Each decoder is a small Rust function with size and depth limits.</span></li>
+          <li><span><b>Stays inside the folder.</b> Symbolic links are never followed, and every read re-checks that the path is a regular file.</span></li>
+          <li><span><b>Minimal network.</b> Only api.wordpress.org and downloads.wordpress.org, only for checksums. Use <code>--offline</code> to send nothing.</span></li>
+          <li><span><b>Your files stay with you.</b> Nothing is uploaded. Checksum lookups contain only the WordPress version, locale and plugin slugs and versions.</span></li>
+        </ul>
+        <div class="note">
+          <h3>"Nothing found" does not mean "clean"</h3>
+          <p>WPware looks at files. It does not see:</p>
+          <ul>
+            <li>the database (injected <code>&lt;script&gt;</code> tags, rogue admin accounts),</li>
+            <li>checksums for premium plugins and themes (their content is still scanned),</li>
+            <li>obfuscation that only resolves at runtime,</li>
+            <li>anything outside the folder you scan.</li>
+          </ul>
+          <p style="margin-top:12px">If a site was compromised, take a full backup and keep the access logs <b>before</b> you clean anything.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Install -->
+  <section id="install" class="alt">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Install</div>
+        <h2>Download WPware</h2>
+        <p>These links always point to the newest release. Check the file against <code>SHA256SUMS</code> before you run it.</p>
+      </div>
+      <div class="install-grid">
+        <div>
+          <table class="dl-table">
+            <thead><tr><th>Platform</th><th>File</th><th>Notes</th></tr></thead>
+            <tbody>
+              <tr data-asset="wpware-linux-x86_64.tar.gz"><td>Linux x86_64</td><td><a href="https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-x86_64.tar.gz">wpware-linux-x86_64.tar.gz</a></td><td>Most servers</td></tr>
+              <tr data-asset="wpware-linux-aarch64.tar.gz"><td>Linux arm64</td><td><a href="https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-aarch64.tar.gz">wpware-linux-aarch64.tar.gz</a></td><td>Graviton, Ampere</td></tr>
+              <tr data-asset="wpware-macos-aarch64.tar.gz"><td>macOS Apple silicon</td><td><a href="https://github.com/hina-kura49/wpware/releases/latest/download/wpware-macos-aarch64.tar.gz">wpware-macos-aarch64.tar.gz</a></td><td>M1 and later</td></tr>
+              <tr data-asset="wpware-macos-x86_64.tar.gz"><td>macOS Intel</td><td><a href="https://github.com/hina-kura49/wpware/releases/latest/download/wpware-macos-x86_64.tar.gz">wpware-macos-x86_64.tar.gz</a></td><td></td></tr>
+              <tr data-asset="wpware-windows-x86_64.zip"><td>Windows x86_64</td><td><a href="https://github.com/hina-kura49/wpware/releases/latest/download/wpware-windows-x86_64.zip">wpware-windows-x86_64.zip</a></td><td>Run from PowerShell</td></tr>
+              <tr><td>Checksums</td><td><a href="https://github.com/hina-kura49/wpware/releases/latest/download/SHA256SUMS">SHA256SUMS</a></td><td>SHA-256 of every file</td></tr>
+            </tbody>
+          </table>
+          <p class="cta-note">All versions and release notes: <a href="https://github.com/hina-kura49/wpware/releases">GitHub Releases</a></p>
+        </div>
+        <div>
+          <h3>Install on a server</h3>
+          <p class="sub">Download, verify and install in one go (use <code>shasum -a 256 -c -</code> on macOS).</p>
+          <div class="code single"><pre><code>f=wpware-linux-x86_64.tar.gz
+u=https://github.com/hina-kura49/wpware/releases/latest/download
+curl -fsSLO "$u/$f"
+curl -fsSL "$u/SHA256SUMS" | grep " $f\$" | sha256sum -c -
+tar -xzf "$f" wpware &amp;&amp; sudo install wpware /usr/local/bin/</code></pre><button class="copy" type="button">Copy</button></div>
+
+          <h3>Build with Cargo</h3>
+          <p class="sub">Needs Rust 1.95 or later.</p>
+          <div class="code single"><pre><code>cargo install --locked --git https://github.com/hina-kura49/wpware wpware</code></pre><button class="copy" type="button">Copy</button></div>
+
+          <h3>GitHub Actions</h3>
+          <p class="sub">Downloads the release binary, verifies it, and uploads SARIF to code scanning. Needs <code>security-events: write</code>.</p>
+          <div class="code single"><pre><code>- uses: actions/checkout@v4
+- uses: hina-kura49/wpware@v1
+  with:
+    path: public_html   # folder with wp-includes/
+    fail-on: high
+    args: --lang en</code></pre><button class="copy" type="button">Copy</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">FAQ</div>
+        <h2>Questions</h2>
+      </div>
+      <div class="faq">
+        <details>
+          <summary>WPware flagged a file. Should I delete it?</summary>
+          <p>Not yet. First take a full backup, including the database and the access logs, and note the file's timestamps: they tell you when the intruder got in. Then compare the file with the official one, or read the decoded payload in the report. Deleting a web shell without closing the hole it came through usually means it comes back.</p>
+        </details>
+        <details>
+          <summary>Does it clean or repair the site?</summary>
+          <p>No. WPware is read-only on purpose, so it is safe to run on evidence. It tells you what to look at and what to do next; the cleanup is up to you (or a professional).</p>
+        </details>
+        <details>
+          <summary>Does WPware upload my files anywhere?</summary>
+          <p>No. The only outgoing requests are checksum lookups to wordpress.org, which contain the WordPress version, the locale, and the slugs and versions of your plugins. With <code>--offline</code> nothing is sent at all.</p>
+        </details>
+        <details>
+          <summary>Can I run it on a server without internet access?</summary>
+          <p>Yes. Scan a copy once on a machine with internet access using <code>--cache-dir</code>, copy that folder to the server, and scan with <code>--offline</code>.</p>
+        </details>
+        <details>
+          <summary>I'm getting a false positive.</summary>
+          <p>Signature rules lean towards reporting. Silence a reviewed finding with <code>--emit-ignore</code> and <code>--ignore-file</code> (pinned to the file's hash, so tampering brings it back), and please open an issue with the rule ID and a harmless, minimal snippet. Do not attach the real file.</p>
+        </details>
+        <details>
+          <summary>Why are reports in Japanese by default?</summary>
+          <p>WPware was first built for small businesses in Japan whose sites were compromised. Add <code>--lang en</code> for English. Rule IDs and severities are the same in both languages, so tooling does not depend on the language.</p>
+        </details>
+        <details>
+          <summary>Is it free?</summary>
+          <p>Yes. WPware is open source under MIT or Apache-2.0, at your option. The detection rules were written from scratch from public information.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="#top"><img src="assets/icon.svg" alt="" width="30" height="30">WPware</a>
+        <p style="margin-top:10px">v1.0.0 · MIT OR Apache-2.0</p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/hina-kura49/wpware">GitHub</a>
+        <a href="https://github.com/hina-kura49/wpware/releases">Releases</a>
+        <a href="https://github.com/hina-kura49/wpware/issues">Issues</a>
+        <a href="https://github.com/hina-kura49/wpware/blob/main/SECURITY.md">Security</a>
+        <a href="https://hina-kura49.github.io/portfolio/">Author's portfolio</a>
+      </div>
+    </div>
+    <p class="disclaimer">WordPress is a trademark of the WordPress Foundation. WPware is an independent project and is not affiliated with or endorsed by the WordPress Foundation.</p>
+  </div>
+</footer>
+
+<script src="main.js" defer></script>
+</body>
+</html>

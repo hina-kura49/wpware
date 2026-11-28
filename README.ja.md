@@ -11,7 +11,7 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#ライセンス)
 [![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)](https://www.rust-lang.org)
 
-[English](README.md) · 日本語
+**[製品ページ](https://hina-kura49.github.io/wpware/)** · [ダウンロード](#ダウンロード) · [使い方](#使い方) · [English](README.md) · 日本語
 
 </div>
 
@@ -22,9 +22,67 @@ WordPress のフォルダを指定して動かすと、次の 3 つを順に行�
 2. 照らし合わせで残ったファイルに、YARA のルールをかけます。
 3. 何重にも隠されたコードを **実行せずに** ほどいて、隠れていたコードが何をするのかを見せます。
 
+WPware は読むだけです。ファイルを書き込む・動かす・消すことも、PHP を実行することもしません。
+結果は日本語（既定）か英語（`--lang en`）で出せます。ほかの道具に渡すための JSON と SARIF も出せます。
+
 <p align="center">
   <img src="docs/demo-ja.gif" alt="wpware scan が .ico に隠れた Web シェルを見つけ、3 段の難読化をほどく様子" width="900">
 </p>
+
+## ダウンロード
+
+お使いのコンピューターに合うファイルを選んでください。このリンクは、いつも一番新しい版を指します。
+
+| OS | ファイル |
+|---|---|
+| Linux（x86_64） | [`wpware-linux-x86_64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-x86_64.tar.gz) |
+| Linux（arm64） | [`wpware-linux-aarch64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-aarch64.tar.gz) |
+| macOS（Apple シリコン） | [`wpware-macos-aarch64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-macos-aarch64.tar.gz) |
+| macOS（Intel） | [`wpware-macos-x86_64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-macos-x86_64.tar.gz) |
+| Windows（x86_64） | [`wpware-windows-x86_64.zip`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-windows-x86_64.zip) |
+| チェックサム | [`SHA256SUMS`](https://github.com/hina-kura49/wpware/releases/latest/download/SHA256SUMS) |
+
+Linux やサーバーでは、次の 1 行で、取ってくる・壊れていないか確かめる・入れる、までできます。
+
+```sh
+f=wpware-linux-x86_64.tar.gz; u=https://github.com/hina-kura49/wpware/releases/latest/download
+curl -fsSLO "$u/$f" && curl -fsSL "$u/SHA256SUMS" | grep " $f\$" | sha256sum -c - \
+  && tar -xzf "$f" wpware && sudo install wpware /usr/local/bin/
+```
+
+macOS では `wpware-macos-aarch64.tar.gz`（Intel なら `-x86_64`）を使い、`sha256sum -c -` の代わりに `shasum -a 256 -c -` を使います。
+Windows では zip を展開し、PowerShell から `wpware.exe` を動かします。
+
+Rust 1.95 以降があれば、自分でビルドして入れることもできます。
+
+```sh
+cargo install --locked --git https://github.com/hina-kura49/wpware wpware
+```
+
+これまでの版は [Releases](https://github.com/hina-kura49/wpware/releases) にあります。
+
+## 使い方
+
+```sh
+# サイトを調べる（wp-includes/ があるフォルダを指定します）
+wpware scan /var/www/html
+
+# 「高」と「重大」だけを表示する
+wpware scan /var/www/html --show high
+
+# スクリプトでは終了コードを使う: 0 問題なし · 2 低/中 · 3 高 · 4 重大
+wpware scan /var/www/html --fail-on high || echo "このサイトを確認する"
+```
+
+見つかったものごとに、**どのファイルか**・**なぜ怪しいか**・**次に何をするか** を出します。隠されたコードなら、ほどいた中身も出します。
+オプションの一覧は [詳しい使い方](#詳しい使い方) にあります。
+
+## こんなときに使います
+
+- **「サイトを開くと迷惑なサイトに飛ばされる」と相談されたとき。** サイトを写して（または SSH で入って）`wpware scan` を動かします。書き換えられた本体のファイル、検索エンジンから来た人だけを飛ばす `.htaccess` の設定、それを仕込んだ `uploads` の中の裏口とその中身が、1 分ほどで分かります。
+- **使っているプラグインの脆弱性が公表されたとき。** 更新はしたけれど、その前に入り込まれていないか。そのプラグインの公式の版と違うファイルや、あるはずのない PHP のファイルが出るので、対応を始めるべきかどうかを決められます。
+- **サーバーを毎晩確かめたいとき。** cron で `--fail-on high` を付けて動かします。重いものが見つかったときだけ 0 以外で終わるので、Web シェルが置かれた夜だけメールが届き、ほかの夜は静かです。
+- **GitHub のコードスキャンで見たいとき。** サイトを Git で管理しているなら、GitHub Action が SARIF を書いて送るので、push のたびに **Security → Code scanning** に結果が出ます。
 
 ## WPware の特長
 
@@ -37,57 +95,6 @@ WordPress が乗っ取られたとき、最初に知りたいのは「どのフ�
 | **隠れていた中身を見せる** | 「難読化されたコードがあります」で終わりにしません。`base64_decode` → `gzinflate` → `str_rot13` → … と順にほどき、`system($_POST['c']);` のように、元のコードを見せます。 |
 | **自動化しやすい** | ファイル 1 つで動き、PHP・Python・データベースは要りません。終了コードで深刻度が分かり、SARIF の出力は GitHub のコードスキャンにそのまま渡せます。GitHub Action も用意しています。 |
 | **使いやすいライセンス** | MIT か Apache-2.0 を選べます。検知のルールは、このために一から書きました。 |
-
-## すぐに使う
-
-```sh
-# 1. Releases から OS に合うファイルを取ってきて、壊れていないか確かめる
-sha256sum -c SHA256SUMS --ignore-missing
-
-# 2. サイトを調べる
-wpware scan /var/www/html
-
-# 3. スクリプトでは終了コードを使う: 0 問題なし · 2 低/中 · 3 高 · 4 重大
-wpware scan /var/www/html --fail-on high || echo "このサイトを確認する"
-```
-
-ソースから作るには、Rust 1.95 以降で次のように入れます。
-
-```sh
-cargo install --git https://github.com/hina-kura49/wpware wpware
-```
-
-## しくみ
-
-```mermaid
-flowchart LR
-    A[フォルダをたどる<br/>リンクはたどらない・大きさの上限] --> B{公式の<br/>チェックサム}
-    B -- 一致 --> OK[公式のファイルとして<br/>検査から外す]
-    B -- 不一致・一覧に無い --> C[場所の検査<br/>uploads・.htaccess・名前]
-    C --> D[YARA-X のルール]
-    D --> E[統計の検査<br/>エントロピー・長い行]
-    E --> F[難読化をほどく<br/>実行しない]
-    F -->|ほどいた中身| D
-    F --> R[結果<br/>日本語・JSON・SARIF]
-```
-
-1. **公式のファイルとの照合**
-   - `wp-includes/version.php` を文字列として読み、版と言語を調べます。
-   - 同じ版・同じ言語の公式のチェックサムを `api.wordpress.org` から取ってきて比べます。
-   - wordpress.org で配っているプラグインは、同じ版のチェックサムと比べます。
-   - 取ってきたチェックサムは手元に保存するので、次からは `--offline`（通信しない）でも照合できます。
-2. **場所の検査**
-   - どこにあるファイルか、どんな名前かを見ます。
-   - 例: `uploads` の中の PHP、PHP の入った画像、`.htaccess` の仕込み、`mu-plugins`、公式のファイルに似せた名前。
-3. **ルールによる検知**
-   - [YARA-X](https://github.com/VirusTotal/yara-x) のルールで、Web シェルによくある書き方を探します。
-   - ルールは本体に組み込んであります。`--rules` で自分のルールも足せます。
-4. **統計による検知**
-   - 圧縮や難読化をしたコードに出やすい特徴を探します。
-   - 行がとても長い、文字の偏り（エントロピー）が大きい、区切りの無い長い文字列が続く、の 3 つです。
-5. **難読化をほどく**
-   - 文字列に `base64_decode('…')` などをかけている部分を、Rust で 1 段ずつ計算します。
-   - ほどいた中身にも、もう一度ルールをかけます。そのため「隠れていたコードが何をするか」まで結果に出せます。
 
 ## 何を見つけるか
 
@@ -122,7 +129,7 @@ flowchart LR
 | `heuristic.obfuscation` | 低〜中 | 統計で見た、難読化されたコードの特徴 |
 | `deobf.layers` | 中〜重大 | ほどくことができた、隠されたコード |
 
-## 使い方
+## 詳しい使い方
 
 ```text
 wpware scan [オプション] <フォルダ>
@@ -199,7 +206,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: hina-kura49/wpware@v0.1.1
+      - uses: hina-kura49/wpware@v1
         with:
           path: public_html   # wp-includes/ があるフォルダ
           fail-on: high       # info | low | medium | high | critical
@@ -211,7 +218,7 @@ jobs:
 2. 結果を `wpware.sarif` に書く
 3. その結果をコードスキャンに送る
 
-送らないときは `upload-sarif: "false"` を指定します。
+送らないときは `upload-sarif: "false"` を指定します。`@v1` は 1.x の一番新しい版を使います。版を固定したいときは `@v1.0.0` と書きます。
 
 ### インターネットにつながらないサーバーで使う
 
@@ -263,27 +270,51 @@ wpware scan /var/www/html --cache-dir ./wpware-cache --offline   # サーバー
 送っていません。外に出るのは wordpress.org へのチェックサムの問い合わせだけです。問い合わせに含まれるのは、WordPress の版と言語、プラグインの名前と版だけです。`--offline` を付ければ、何も送りません。
 </details>
 
-## 参考にした OSS
+## 開発する人へ
 
-コードは写さず、考え方だけを参考にしています。
+### しくみ
 
-| OSS | ライセンス | 参考にしたこと |
-|---|---|---|
-| [wp-cli/checksum-command](https://github.com/wp-cli/checksum-command) | MIT | 公式のチェックサムと照合する流れと、照合する範囲 |
-| [php-malware-finder](https://github.com/jvoisin/php-malware-finder) | LGPL-3.0 | 「外からの入力 → 復号 → 危ない関数」のつながりで見ること |
-| [linux-malware-detect](https://github.com/rfxn/linux-malware-detect) | GPL-2.0 | 手間の少ない検査から順に、段階を分けて絞ること |
-| [NeoPI](https://github.com/CiscoCXSecurity/NeoPI) | CC BY-SA 3.0 | エントロピーなどの統計で、難読化を見つけること |
-| [PHP-Antimalware-Scanner](https://github.com/marcocesarato/PHP-Antimalware-Scanner) | GPL-3.0 | パターンごとに ID・深刻度・説明を持たせること、SARIF で出すこと |
-| [wordfence-cli](https://github.com/wordfence/wordfence-cli) | GPL-3.0 | 結果と、進み具合の表示を分けること |
+```mermaid
+flowchart LR
+    A[フォルダをたどる<br/>リンクはたどらない・大きさの上限] --> B{公式の<br/>チェックサム}
+    B -- 一致 --> OK[公式のファイルとして<br/>検査から外す]
+    B -- 不一致・一覧に無い --> C[場所の検査<br/>uploads・.htaccess・名前]
+    C --> D[YARA-X のルール]
+    D --> E[統計の検査<br/>エントロピー・長い行]
+    E --> F[難読化をほどく<br/>実行しない]
+    F -->|ほどいた中身| D
+    F --> R[結果<br/>日本語・JSON・SARIF]
+```
 
-検知のエンジンには [YARA-X](https://github.com/VirusTotal/yara-x)（BSD-3-Clause）をライブラリとして組み込んでいます。
+1. **公式のファイルとの照合**
+   - `wp-includes/version.php` を文字列として読み、版と言語を調べます。
+   - 同じ版・同じ言語の公式のチェックサムを `api.wordpress.org` から取ってきて比べます。
+   - wordpress.org で配っているプラグインは、同じ版のチェックサムと比べます。
+   - 取ってきたチェックサムは手元に保存するので、次からは `--offline`（通信しない）でも照合できます。
+2. **場所の検査**
+   - どこにあるファイルか、どんな名前かを見ます。
+   - 例: `uploads` の中の PHP、PHP の入った画像、`.htaccess` の仕込み、`mu-plugins`、公式のファイルに似せた名前。
+3. **ルールによる検知**
+   - [YARA-X](https://github.com/VirusTotal/yara-x) のルールで、Web シェルによくある書き方を探します。
+   - ルールは本体に組み込んであります。`--rules` で自分のルールも足せます。
+4. **統計による検知**
+   - 圧縮や難読化をしたコードに出やすい特徴を探します。
+   - 行がとても長い、文字の偏り（エントロピー）が大きい、区切りの無い長い文字列が続く、の 3 つです。
+5. **難読化をほどく**
+   - 文字列に `base64_decode('…')` などをかけている部分を、Rust で 1 段ずつ計算します。
+   - ほどいた中身にも、もう一度ルールをかけます。そのため「隠れていたコードが何をするか」まで結果に出せます。
 
-## これからの予定
+### ソースからビルドする
 
-- [ ] プラグイン・テーマの脆弱性を、（名前, 版）で照合する（公開されたデータを使う）
-- [ ] ファイルを移してハッシュを記録する `quarantine`（隔離）のコマンドを、別に明示して作る
+Rust 1.95 以降が要ります。
 
-## 協力のしかた
+```sh
+cargo install --locked --git https://github.com/hina-kura49/wpware wpware
+# 手元に clone したなら
+cargo build --release --locked -p wpware
+```
+
+### 協力のしかた
 
 issue と pull request を歓迎します。特に、新しい検知のルールは助かります。ルールには次の 3 つを添えてください。
 
@@ -298,6 +329,26 @@ cargo deny check
 ```
 
 デモの GIF は `vhs docs/demo-ja.tape`（英語版は `docs/demo-en.tape`）で作り直せます。必要な準備は、台本のファイルの冒頭に書いてあります。
+
+### 参考にした OSS
+
+コードは写さず、考え方だけを参考にしています。
+
+| OSS | ライセンス | 参考にしたこと |
+|---|---|---|
+| [wp-cli/checksum-command](https://github.com/wp-cli/checksum-command) | MIT | 公式のチェックサムと照合する流れと、照合する範囲 |
+| [php-malware-finder](https://github.com/jvoisin/php-malware-finder) | LGPL-3.0 | 「外からの入力 → 復号 → 危ない関数」のつながりで見ること |
+| [linux-malware-detect](https://github.com/rfxn/linux-malware-detect) | GPL-2.0 | 手間の少ない検査から順に、段階を分けて絞ること |
+| [NeoPI](https://github.com/CiscoCXSecurity/NeoPI) | CC BY-SA 3.0 | エントロピーなどの統計で、難読化を見つけること |
+| [PHP-Antimalware-Scanner](https://github.com/marcocesarato/PHP-Antimalware-Scanner) | GPL-3.0 | パターンごとに ID・深刻度・説明を持たせること、SARIF で出すこと |
+| [wordfence-cli](https://github.com/wordfence/wordfence-cli) | GPL-3.0 | 結果と、進み具合の表示を分けること |
+
+検知のエンジンには [YARA-X](https://github.com/VirusTotal/yara-x)（BSD-3-Clause）をライブラリとして組み込んでいます。
+
+### これからの予定
+
+- [ ] プラグイン・テーマの脆弱性を、（名前, 版）で照合する（公開されたデータを使う）
+- [ ] ファイルを移してハッシュを記録する `quarantine`（隔離）のコマンドを、別に明示して作る
 
 ## セキュリティ
 

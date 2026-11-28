@@ -9,7 +9,7 @@ inputs:
     description: Folder that contains the WordPress install
     required: true
   version:
-    description: WPware release tag to use (e.g. v0.1.0), or "latest"
+    description: WPware release tag to use (e.g. v1.0.0), or "latest"
     default: latest
   fail-on:
     description: Fail the step when a finding at or above this severity exists (info|low|medium|high|critical)
@@ -40,11 +40,11 @@ runs:
       run: |
         set -euo pipefail
         case "${RUNNER_OS}-${RUNNER_ARCH}" in
-          Linux-X64) target=x86_64-unknown-linux-gnu; ext=tar.gz ;;
-          Linux-ARM64) target=aarch64-unknown-linux-gnu; ext=tar.gz ;;
-          macOS-ARM64) target=aarch64-apple-darwin; ext=tar.gz ;;
-          macOS-X64) target=x86_64-apple-darwin; ext=tar.gz ;;
-          Windows-X64) target=x86_64-pc-windows-msvc; ext=zip ;;
+          Linux-X64) target=x86_64-unknown-linux-gnu; name=linux-x86_64; ext=tar.gz ;;
+          Linux-ARM64) target=aarch64-unknown-linux-gnu; name=linux-aarch64; ext=tar.gz ;;
+          macOS-ARM64) target=aarch64-apple-darwin; name=macos-aarch64; ext=tar.gz ;;
+          macOS-X64) target=x86_64-apple-darwin; name=macos-x86_64; ext=tar.gz ;;
+          Windows-X64) target=x86_64-pc-windows-msvc; name=windows-x86_64; ext=zip ;;
           *) echo "unsupported runner: ${RUNNER_OS}-${RUNNER_ARCH}"; exit 1 ;;
         esac
         tag="$WPWARE_VERSION"
@@ -52,11 +52,21 @@ runs:
           tag=$(gh release view --repo hina-kura49/wpware --json tagName -q .tagName)
         fi
         dir="${RUNNER_TEMP}/wpware"
-        mkdir -p "$dir" && cd "$dir"
-        gh release download "$tag" --repo hina-kura49/wpware --pattern "wpware-${tag}-${target}.${ext}" --pattern SHA256SUMS --clobber
-        grep " wpware-${tag}-${target}.${ext}\$" SHA256SUMS | sha256sum -c -
-        if [ "$ext" = zip ]; then unzip -q -o "wpware-${tag}-${target}.zip"; else tar -xzf "wpware-${tag}-${target}.tar.gz"; fi
-        echo "${dir}/wpware-${tag}-${target}" >> "$GITHUB_PATH"
+        rm -rf "$dir" && mkdir -p "$dir" && cd "$dir"
+        # v1.0.0 and later: wpware-<os>-<arch>.<ext>, binary at the top level.
+        # Older releases: wpware-<tag>-<target>.<ext>, binary inside a folder of the same name.
+        asset="wpware-${name}.${ext}"
+        if gh release download "$tag" --repo hina-kura49/wpware --pattern "$asset" --pattern SHA256SUMS --clobber 2>/dev/null \
+          && [ -f "$asset" ]; then
+          bindir="$dir"
+        else
+          asset="wpware-${tag}-${target}.${ext}"
+          gh release download "$tag" --repo hina-kura49/wpware --pattern "$asset" --pattern SHA256SUMS --clobber
+          bindir="${dir}/wpware-${tag}-${target}"
+        fi
+        grep " ${asset}\$" SHA256SUMS | sha256sum -c -
+        if [ "$ext" = zip ]; then unzip -q -o "$asset"; else tar -xzf "$asset"; fi
+        echo "$bindir" >> "$GITHUB_PATH"
 
     - name: Scan
       id: scan

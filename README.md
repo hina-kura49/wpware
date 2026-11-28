@@ -11,7 +11,7 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 [![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)](https://www.rust-lang.org)
 
-English · [日本語](README.ja.md)
+**[Product page](https://hina-kura49.github.io/wpware/)** · [Download](#download) · [Usage](#usage) · English · [日本語](README.ja.md)
 
 </div>
 
@@ -22,8 +22,63 @@ Point it at a WordPress folder. It checks every file against the official wordpr
   <img src="docs/demo-en.gif" alt="wpware scan finds a web shell hidden in an .ico file and unwraps three layers of obfuscation" width="900">
 </p>
 
-> Reports are available in English (`--lang en`) and Japanese (the default, for site owners in Japan).
-> `--json` and `--sarif` give the same results in a machine-readable form.
+WPware only reads. It never writes, moves or deletes a file, and it never runs PHP.
+Reports come in English (`--lang en`) or Japanese (the default), and as JSON or SARIF for tools.
+
+## Download
+
+Pick the file for your computer. These links always point to the newest release.
+
+| OS | File |
+|---|---|
+| Linux (x86_64) | [`wpware-linux-x86_64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-x86_64.tar.gz) |
+| Linux (arm64) | [`wpware-linux-aarch64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-aarch64.tar.gz) |
+| macOS (Apple silicon) | [`wpware-macos-aarch64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-macos-aarch64.tar.gz) |
+| macOS (Intel) | [`wpware-macos-x86_64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-macos-x86_64.tar.gz) |
+| Windows (x86_64) | [`wpware-windows-x86_64.zip`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-windows-x86_64.zip) |
+| Checksums | [`SHA256SUMS`](https://github.com/hina-kura49/wpware/releases/latest/download/SHA256SUMS) |
+
+On Linux or a server, one line downloads it, checks it and installs it:
+
+```sh
+f=wpware-linux-x86_64.tar.gz; u=https://github.com/hina-kura49/wpware/releases/latest/download
+curl -fsSLO "$u/$f" && curl -fsSL "$u/SHA256SUMS" | grep " $f\$" | sha256sum -c - \
+  && tar -xzf "$f" wpware && sudo install wpware /usr/local/bin/
+```
+
+On macOS, use `wpware-macos-aarch64.tar.gz` (or `-x86_64`) and `shasum -a 256 -c -` instead of `sha256sum -c -`.
+On Windows, unzip the file and run `wpware.exe` from PowerShell.
+
+With Rust 1.95 or later you can also build it yourself:
+
+```sh
+cargo install --locked --git https://github.com/hina-kura49/wpware wpware
+```
+
+All releases are on the [Releases](https://github.com/hina-kura49/wpware/releases) page.
+
+## Usage
+
+```sh
+# Scan a site (the folder that contains wp-includes/)
+wpware scan /var/www/html --lang en
+
+# Only show high and critical findings
+wpware scan /var/www/html --lang en --show high
+
+# Use the exit code in scripts: 0 clean · 2 low/medium · 3 high · 4 critical
+wpware scan /var/www/html --fail-on high || echo "look at this site"
+```
+
+Each finding tells you **which file**, **why it is suspicious**, and **what to do next**. When the code was hidden, the report shows the decoded payload too.
+See [Reference](#reference) for every option.
+
+## When you'll use it
+
+- **A client says their site redirects to a spam page.** Copy the site (or SSH in) and run `wpware scan`. Within a minute you see which core files were changed, the `.htaccess` rule that only redirects visitors from search engines, and the decoded backdoor in `uploads` that put it there.
+- **A plugin you use just had a vulnerability disclosed.** You updated it, but were you hit before that? A scan shows files that do not match the official release of that plugin, and PHP files that should not exist, so you know whether to start incident response or move on.
+- **A nightly check on your server.** Run it from cron with `--fail-on high`. It exits non-zero only when something serious appears, so you get an email on the night a web shell is planted and silence on every other night.
+- **Findings in GitHub code scanning.** If your site lives in a Git repository, the GitHub Action writes SARIF and uploads it, so new findings show up under **Security → Code scanning** on every push.
 
 ## Why WPware
 
@@ -36,45 +91,6 @@ When a WordPress site is compromised, the first question is *"which files did th
 | **Shows the payload** | WPware does not just say "obfuscated code". It undoes `base64_decode` → `gzinflate` → `str_rot13` → … and prints the decoded code: `system($_POST['c']);`. |
 | **Fits automation** | It is one static binary with no PHP, Python or database needed. Exit codes reflect severity, SARIF output works with GitHub code scanning, and a ready-made GitHub Action is included. |
 | **Permissive license** | MIT or Apache-2.0. The detection rules were written from scratch for this project. |
-
-## Quick start
-
-```sh
-# 1. Download a binary for your OS from Releases, then verify it
-sha256sum -c SHA256SUMS --ignore-missing
-
-# 2. Scan a site
-wpware scan /var/www/html --lang en
-
-# 3. Use the exit code in scripts: 0 clean · 2 low/medium · 3 high · 4 critical
-wpware scan /var/www/html --fail-on high || echo "look at this site"
-```
-
-To build from source instead (Rust 1.95 or later):
-
-```sh
-cargo install --git https://github.com/hina-kura49/wpware wpware
-```
-
-## How it works
-
-```mermaid
-flowchart LR
-    A[Walk the folder<br/>no symlinks · size cap] --> B{Official<br/>checksum?}
-    B -- matches --> OK[Set aside<br/>as official]
-    B -- differs / unknown --> C[Location checks<br/>uploads · .htaccess · names]
-    C --> D[YARA-X rules]
-    D --> E[Heuristics<br/>entropy · long lines]
-    E --> F[Unwrap obfuscation<br/>no execution]
-    F -->|decoded code| D
-    F --> R[Report<br/>text · JSON · SARIF]
-```
-
-1. **Integrity.** WPware reads the version and locale from `wp-includes/version.php`, as plain text, and fetches the matching checksums from `api.wordpress.org`. Plugins hosted on wordpress.org are verified against the checksums for their exact version. Checksums are cached on disk, so later scans can run with `--offline`.
-2. **Location.** It checks where files live and what they are named: PHP in `uploads`, images that contain PHP, `.htaccess` tricks, `mu-plugins`, names that imitate core files.
-3. **Signatures.** [YARA-X](https://github.com/VirusTotal/yara-x) rules look for the shapes web shells take. The rules are built into the binary. Add your own with `--rules`.
-4. **Heuristics.** It looks for statistical signs of packed code: very long lines, high entropy, and long runs with no word break.
-5. **Deobfuscation.** Calls such as `base64_decode('…')` on string literals are evaluated in Rust, layer by layer. The decoded text goes through the rules again, so the report can say *what* the hidden code does.
 
 ## What it detects
 
@@ -109,7 +125,7 @@ flowchart LR
 | `heuristic.obfuscation` | low–medium | High entropy, very long lines or long unbroken strings. |
 | `deobf.layers` | medium–critical | Hidden code that the deobfuscator could unwrap. |
 
-## Usage
+## Reference
 
 ```text
 wpware scan [OPTIONS] <PATH>
@@ -206,14 +222,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: hina-kura49/wpware@v0.1.1
+      - uses: hina-kura49/wpware@v1
         with:
           path: public_html   # folder that contains wp-includes/
           fail-on: high       # info | low | medium | high | critical
           args: --lang en
 ```
 
-The action downloads the release binary, checks it against `SHA256SUMS`, writes `wpware.sarif`, and uploads it to code scanning. Set `upload-sarif: "false"` to skip the upload.
+The action downloads the release binary, checks it against `SHA256SUMS`, writes `wpware.sarif`, and uploads it to code scanning. Set `upload-sarif: "false"` to skip the upload. `@v1` always runs the newest 1.x release; pin `@v1.0.0` to stay on one version.
 
 ### Servers without internet access
 
@@ -271,27 +287,39 @@ No. The only outgoing requests are checksum lookups to wordpress.org. They conta
 WPware is aimed first at small businesses in Japan whose WordPress site has been compromised. They need a report they can read and act on. Add `--lang en` for English. Identifiers such as `rule_id` and `severity` are the same in both languages, so tooling does not depend on the language.
 </details>
 
-## Prior art
+## For developers
 
-WPware borrows ideas, not code, from these projects:
+### How it works
 
-| Project | License | Idea |
-|---|---|---|
-| [wp-cli/checksum-command](https://github.com/wp-cli/checksum-command) | MIT | Checksum verification flow and which files are in scope |
-| [php-malware-finder](https://github.com/jvoisin/php-malware-finder) | LGPL-3.0 | Following the chain from user input, through a decoder, to a dangerous sink |
-| [linux-malware-detect](https://github.com/rfxn/linux-malware-detect) | GPL-2.0 | Staged detection, cheapest checks first |
-| [NeoPI](https://github.com/CiscoCXSecurity/NeoPI) | CC BY-SA 3.0 | Entropy and longest-word statistics for packed code |
-| [PHP-Antimalware-Scanner](https://github.com/marcocesarato/PHP-Antimalware-Scanner) | GPL-3.0 | A rule ID, severity and explanation for every pattern; SARIF output |
-| [wordfence-cli](https://github.com/wordfence/wordfence-cli) | GPL-3.0 | Keeping progress output separate from results |
+```mermaid
+flowchart LR
+    A[Walk the folder<br/>no symlinks · size cap] --> B{Official<br/>checksum?}
+    B -- matches --> OK[Set aside<br/>as official]
+    B -- differs / unknown --> C[Location checks<br/>uploads · .htaccess · names]
+    C --> D[YARA-X rules]
+    D --> E[Heuristics<br/>entropy · long lines]
+    E --> F[Unwrap obfuscation<br/>no execution]
+    F -->|decoded code| D
+    F --> R[Report<br/>text · JSON · SARIF]
+```
 
-The detection engine is [YARA-X](https://github.com/VirusTotal/yara-x) (BSD-3-Clause), used as a library.
+1. **Integrity.** WPware reads the version and locale from `wp-includes/version.php`, as plain text, and fetches the matching checksums from `api.wordpress.org`. Plugins hosted on wordpress.org are verified against the checksums for their exact version. Checksums are cached on disk, so later scans can run with `--offline`.
+2. **Location.** It checks where files live and what they are named: PHP in `uploads`, images that contain PHP, `.htaccess` tricks, `mu-plugins`, names that imitate core files.
+3. **Signatures.** [YARA-X](https://github.com/VirusTotal/yara-x) rules look for the shapes web shells take. The rules are built into the binary. Add your own with `--rules`.
+4. **Heuristics.** It looks for statistical signs of packed code: very long lines, high entropy, and long runs with no word break.
+5. **Deobfuscation.** Calls such as `base64_decode('…')` on string literals are evaluated in Rust, layer by layer. The decoded text goes through the rules again, so the report can say *what* the hidden code does.
 
-## Roadmap
+### Build from source
 
-- [ ] Plugin and theme vulnerability lookup by `(slug, version)`, using an open data source
-- [ ] A separate, explicit `quarantine` command that moves files and records hashes
+Rust 1.95 or later:
 
-## Contributing
+```sh
+cargo install --locked --git https://github.com/hina-kura49/wpware wpware
+# or, from a clone
+cargo build --release --locked -p wpware
+```
+
+### Contributing
 
 Issues and pull requests are welcome, especially new detection rules. Each rule should come with:
 
@@ -306,6 +334,26 @@ cargo deny check
 ```
 
 To regenerate the demo GIFs, run `vhs docs/demo-en.tape` and `vhs docs/demo-ja.tape`. See the comments in the tape files for the setup they expect.
+
+### Prior art
+
+WPware borrows ideas, not code, from these projects:
+
+| Project | License | Idea |
+|---|---|---|
+| [wp-cli/checksum-command](https://github.com/wp-cli/checksum-command) | MIT | Checksum verification flow and which files are in scope |
+| [php-malware-finder](https://github.com/jvoisin/php-malware-finder) | LGPL-3.0 | Following the chain from user input, through a decoder, to a dangerous sink |
+| [linux-malware-detect](https://github.com/rfxn/linux-malware-detect) | GPL-2.0 | Staged detection, cheapest checks first |
+| [NeoPI](https://github.com/CiscoCXSecurity/NeoPI) | CC BY-SA 3.0 | Entropy and longest-word statistics for packed code |
+| [PHP-Antimalware-Scanner](https://github.com/marcocesarato/PHP-Antimalware-Scanner) | GPL-3.0 | A rule ID, severity and explanation for every pattern; SARIF output |
+| [wordfence-cli](https://github.com/wordfence/wordfence-cli) | GPL-3.0 | Keeping progress output separate from results |
+
+The detection engine is [YARA-X](https://github.com/VirusTotal/yara-x) (BSD-3-Clause), used as a library.
+
+### Roadmap
+
+- [ ] Plugin and theme vulnerability lookup by `(slug, version)`, using an open data source
+- [ ] A separate, explicit `quarantine` command that moves files and records hashes
 
 ## Security
 

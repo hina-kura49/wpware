@@ -1,8 +1,16 @@
+# Pushing a vX.Y.Z tag builds five binaries and publishes a GitHub Release.
+# Asset names carry no version, so the latest build is always at
+#   https://github.com/hina-kura49/wpware/releases/latest/download/<name>
+#   wpware-linux-x86_64.tar.gz  wpware-linux-aarch64.tar.gz
+#   wpware-macos-aarch64.tar.gz wpware-macos-x86_64.tar.gz
+#   wpware-windows-x86_64.zip   SHA256SUMS
+# Each archive holds the binary at its top level, plus the READMEs and licenses.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    # Moving major tags such as v1 do not trigger a release
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
 
 permissions:
   contents: read
@@ -17,34 +25,47 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos-latest, target: x86_64-apple-darwin }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, name: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, name: linux-aarch64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, name: macos-aarch64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: macos-x86_64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x86_64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - name: The tag must match the version in Cargo.toml
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
       - run: cargo build --release --locked -p wpware --target ${{ matrix.target }}
+      - name: Smoke test
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: '"target/${{ matrix.target }}/release/wpware" --version'
       - name: Package
         shell: bash
         run: |
-          name="wpware-${GITHUB_REF_NAME}-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          cp README.md README.ja.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.md "dist/$name/"
+          name="wpware-${{ matrix.name }}"
+          files=(README.md README.ja.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.md)
+          mkdir -p stage dist
+          cp "${files[@]}" stage/
           if [[ "${{ matrix.target }}" == *windows* ]]; then
-            cp "target/${{ matrix.target }}/release/wpware.exe" "dist/$name/"
-            (cd dist && 7z a -tzip "$name.zip" "$name" >/dev/null)
+            cp "target/${{ matrix.target }}/release/wpware.exe" stage/
+            (cd stage && 7z a -tzip "../dist/$name.zip" wpware.exe "${files[@]}" >/dev/null)
           else
-            cp "target/${{ matrix.target }}/release/wpware" "dist/$name/"
-            tar -C dist -czf "dist/$name.tar.gz" "$name"
+            cp "target/${{ matrix.target }}/release/wpware" stage/
+            tar -C stage -czf "dist/$name.tar.gz" wpware "${files[@]}"
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
+          name: ${{ matrix.name }}
           path: |
             dist/*.tar.gz
             dist/*.zip
@@ -64,4 +85,23 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+
+      # For a final release (no "-rc" etc.), point the major tag (v1, ...) at this commit,
+      # so that `uses: hina-kura49/wpware@v1` always gets the newest v1.x.y.
+      - name: Move the major tag
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          major="${TAG%%.*}"
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$major" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$major" -f sha="$sha" -F force=true >/dev/null && ok=yes || ok=no
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$major" -f sha="$sha" >/dev/null && ok=yes || ok=no
+          fi
+          # GITHUB_TOKEN may not be allowed to move it (e.g. when workflow files changed).
+          # Then move it by hand: git tag -f v1 vX.Y.Z && git push -f origin v1
+          if [ "$ok" = yes ]; then echo "$major -> $sha"; else echo "::warning::could not move $major; move it by hand"; fi
