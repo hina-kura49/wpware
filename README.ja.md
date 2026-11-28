@@ -362,3 +362,7 @@ WPware そのものの脆弱性を見つけたときは、公開の issue では
 - Apache License, Version 2.0（[LICENSE-APACHE](LICENSE-APACHE)）
 
 組み込んでいるライブラリのライセンスは [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) にまとめています。
+
+## 作者
+
+Kurashina Hinata · [ポートフォリオ](https://hina-kura49.github.io/portfolio/) · [GitHub](https://github.com/hina-kura49) · [X](https://x.com/hkurashina49) · [Instagram](https://www.instagram.com/hina_kura49/) · [Facebook](https://www.facebook.com/profile.php?id=61597175063829)
