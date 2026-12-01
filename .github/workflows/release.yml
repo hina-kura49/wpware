@@ -17,6 +17,11 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # macOS signing is optional; without these secrets the macOS binaries stay unsigned, as before.
+  #   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, KEYCHAIN_PASSWORD   Developer ID Application certificate
+  #   NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8_BASE64           App Store Connect API key (notarytool)
+  SIGNING: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD != '' && secrets.KEYCHAIN_PASSWORD != '' }}
+  NOTARY: ${{ secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != '' && secrets.NOTARY_KEY_P8_BASE64 != '' }}
 
 jobs:
   build:
@@ -49,6 +54,35 @@ jobs:
         if: matrix.target != 'x86_64-apple-darwin'
         shell: bash
         run: '"target/${{ matrix.target }}/release/wpware" --version'
+      - name: Import the Developer ID certificate
+        if: runner.os == 'macOS' && env.SIGNING == 'true'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: ./scripts/signing/import-cert.sh
+      # A bare binary can't be stapled: notarizing a zip of it registers the ticket, which Gatekeeper
+      # looks up online. The signed binary itself then goes into the tar.gz.
+      - name: Sign and notarize the macOS binary
+        if: runner.os == 'macOS' && env.SIGNING == 'true'
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release/wpware"
+          codesign --force --options runtime --timestamp --identifier io.github.hina-kura49.wpware \
+            --sign "$SIGN_IDENTITY" "$bin"
+          codesign --verify --strict --verbose=2 "$bin"
+          codesign -dv --verbose=2 "$bin" 2>&1 | grep -E "Authority|TeamIdentifier|Timestamp|flags"
+          if [ "$NOTARY" = true ]; then
+            ditto -c -k "$bin" "$RUNNER_TEMP/wpware.zip"
+            ./scripts/signing/notarize.sh "$RUNNER_TEMP/wpware.zip"
+            spctl -a -vv -t install "$bin" || echo "::notice::spctl does not assess bare binaries everywhere; the notarization above is what counts"
+          else
+            echo "::warning::NOTARY_* secrets missing: signed, not notarized"
+          fi
       - name: Package
         shell: bash
         run: |
