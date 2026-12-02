@@ -3700,8 +3700,8 @@ SOFTWARE.
 ## MIT License
 
 Used by:
-- wpware 1.0.0
-- wpware-core 1.0.0
+- wpware 1.0.1
+- wpware-core 1.0.1
 - ascii_tree 0.1.1
 - libm 0.2.16
 - r-efi 6.0.0
