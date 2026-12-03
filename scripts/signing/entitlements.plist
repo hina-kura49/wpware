@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  yara-x compiles rules to native code with wasmtime (Cranelift). wasmtime maps that code with
+	  plain mmap + mprotect(PROT_EXEC), not MAP_JIT, so com.apple.security.cs.allow-jit is not
+	  enough: under the hardened runtime the kernel kills the process (SIGKILL, Code Signature
+	  Invalid) on the first jump into the generated code. This exception is accepted by notarization.
+	-->
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+</dict>
+</plist>

@@ -53,7 +53,10 @@ jobs:
       - name: Smoke test
         if: matrix.target != 'x86_64-apple-darwin'
         shell: bash
-        run: '"target/${{ matrix.target }}/release/wpware" --version'
+        run: |
+          bin="target/${{ matrix.target }}/release/wpware"
+          "$bin" --version
+          ./scripts/smoke-scan.sh "$bin"
       - name: Import the Developer ID certificate
         if: runner.os == 'macOS' && env.SIGNING == 'true'
         env:
@@ -73,9 +76,20 @@ jobs:
           set -euo pipefail
           bin="target/${{ matrix.target }}/release/wpware"
           codesign --force --options runtime --timestamp --identifier io.github.hina-kura49.wpware \
+            --entitlements scripts/signing/entitlements.plist \
             --sign "$SIGN_IDENTITY" "$bin"
+          codesign -d --entitlements - "$bin" | grep -q com.apple.security.cs.allow-unsigned-executable-memory
           codesign --verify --strict --verbose=2 "$bin"
           codesign -dv --verbose=2 "$bin" 2>&1 | grep -E "Authority|TeamIdentifier|Timestamp|flags"
+          # The hardened runtime only bites at run time: v1.0.1 passed `--version` but was killed
+          # (SIGKILL, Code Signature Invalid) as soon as a scan compiled the YARA rules.
+          if [ "${{ matrix.target }}" = aarch64-apple-darwin ]; then
+            ./scripts/smoke-scan.sh "$bin"
+          elif arch -x86_64 /usr/bin/true 2>/dev/null; then
+            ./scripts/smoke-scan.sh "$bin" # runs under Rosetta
+          else
+            echo "::notice::Rosetta is not available: the signed x86_64 binary was not run"
+          fi
           if [ "$NOTARY" = true ]; then
             ditto -c -k "$bin" "$RUNNER_TEMP/wpware.zip"
             ./scripts/signing/notarize.sh "$RUNNER_TEMP/wpware.zip"
