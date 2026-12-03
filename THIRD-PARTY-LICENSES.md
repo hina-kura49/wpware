@@ -3917,7 +3917,7 @@ Used by:
 - leb128fmt 0.1.0
 - linux-raw-sys 0.12.1
 - once_cell 1.21.4
-- pin-project-lite 0.2.18
+- pin-project-lite 0.2.19
 - proc-macro2 1.0.107
 - quote 1.0.47
 - rowan 0.17.0
