@@ -24,6 +24,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
+      # Release builds for macOS are signed with the hardened runtime; an ad hoc signature with the
+      # same options and entitlements reproduces it without any secrets.
+      - name: Scan under the hardened runtime (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked -p wpware
+          codesign --force --sign - --options runtime \
+            --entitlements scripts/signing/entitlements.plist target/debug/wpware
+          ./scripts/smoke-scan.sh target/debug/wpware
 
   lint:
     runs-on: ubuntu-latest
