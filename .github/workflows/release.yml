@@ -35,6 +35,9 @@ jobs:
           - { os: macos-latest, target: aarch64-apple-darwin, name: macos-aarch64 }
           - { os: macos-latest, target: x86_64-apple-darwin, name: macos-x86_64 }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x86_64 }
+          # Statically linked: runs on old shared-hosting servers whose glibc is too old for the -gnu build.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: linux-x86_64-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, name: linux-aarch64-musl }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -49,7 +52,15 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
             exit 1
           fi
+      - name: Install musl tools
+        if: endsWith(matrix.target, '-musl')
+        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
       - run: cargo build --release --locked -p wpware --target ${{ matrix.target }}
+      - name: The musl binary must be static
+        if: endsWith(matrix.target, '-musl')
+        run: |
+          file "target/${{ matrix.target }}/release/wpware"
+          file "target/${{ matrix.target }}/release/wpware" | grep -Eq 'statically linked|static-pie linked'
       - name: Smoke test
         if: matrix.target != 'x86_64-apple-darwin'
         shell: bash

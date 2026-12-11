@@ -33,6 +33,7 @@ Pick the file for your computer. These links always point to the newest release.
 |---|---|
 | Linux (x86_64) | [`wpware-linux-x86_64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-x86_64.tar.gz) |
 | Linux (arm64) | [`wpware-linux-aarch64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-aarch64.tar.gz) |
+| Linux, static (x86_64 / arm64) — for old or shared-hosting servers | [`wpware-linux-x86_64-musl.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-x86_64-musl.tar.gz) · [`wpware-linux-aarch64-musl.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-aarch64-musl.tar.gz) |
 | macOS (Apple silicon) | [`wpware-macos-aarch64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-macos-aarch64.tar.gz) |
 | macOS (Intel) | [`wpware-macos-x86_64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-macos-x86_64.tar.gz) |
 | Windows (x86_64) | [`wpware-windows-x86_64.zip`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-windows-x86_64.zip) |
@@ -253,6 +254,8 @@ wpware scan /var/www/html --baseline ~/.wpware/site.json --fail-on medium
 - The file holds paths, sizes and SHA-256 hashes only, no file contents. Keep it outside the site so an attacker cannot rewrite it.
 
 ### Nightly cron
+
+On shared hosting (no root, but SSH and cron), follow the step-by-step guide: [Nightly monitoring on shared hosting](docs/shared-hosting.md).
 
 ```cron
 # Mail the report only when something new at "medium" or above shows up

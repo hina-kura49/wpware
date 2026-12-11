@@ -37,6 +37,7 @@ WPware は読むだけです。ファイルを書き込む・動かす・消す�
 |---|---|
 | Linux（x86_64） | [`wpware-linux-x86_64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-x86_64.tar.gz) |
 | Linux（arm64） | [`wpware-linux-aarch64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-aarch64.tar.gz) |
+| Linux・静的リンク版（x86_64 / arm64）— 古いサーバーやレンタルサーバー向け | [`wpware-linux-x86_64-musl.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-x86_64-musl.tar.gz) · [`wpware-linux-aarch64-musl.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-linux-aarch64-musl.tar.gz) |
 | macOS（Apple シリコン） | [`wpware-macos-aarch64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-macos-aarch64.tar.gz) |
 | macOS（Intel） | [`wpware-macos-x86_64.tar.gz`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-macos-x86_64.tar.gz) |
 | Windows（x86_64） | [`wpware-windows-x86_64.zip`](https://github.com/hina-kura49/wpware/releases/latest/download/wpware-windows-x86_64.zip) |
@@ -237,6 +238,8 @@ wpware scan /var/www/html --baseline ~/.wpware/site.json --fail-on medium
 - 基準のファイルに入るのは、パス・大きさ・SHA-256 だけで、ファイルの中身は入りません。攻撃者に書き換えられないよう、サイトの外に置いてください。
 
 ### 毎晩 cron で調べる
+
+レンタルサーバー（管理者の権限は無いが、SSH と cron は使える）なら、手順書 [レンタルサーバーで毎晩見張る](docs/shared-hosting.ja.md) に沿って設定できます。
 
 ```cron
 # 新しく「中」以上が出たときだけ、結果をメールで送る
