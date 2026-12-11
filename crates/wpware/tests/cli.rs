@@ -401,3 +401,176 @@ fn invalid_ignore_file_is_an_error() {
         .assert()
         .code(1);
 }
+
+/// A core update from 9.0 to 9.1 that stopped half way: some files are already
+/// 9.1, some are still 9.0, and the unpacked release sits in wp-content/upgrade.
+fn interrupted_update_fixture(with_maintenance: bool) -> (tempfile::TempDir, tempfile::TempDir) {
+    let site = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = site.path();
+
+    let version_90 = b"<?php\n$wp_version = '9.0';\n";
+    let version_91 = b"<?php\n$wp_version = '9.1';\n";
+    let login = b"<?php\necho 'login';\n";
+    let admin_90 = b"<?php\necho 'admin 9.0';\n";
+    let admin_91 = b"<?php\necho 'admin 9.1';\n";
+    let new_91 = b"<?php\nclass Only_In_91 {}\n";
+    let x_90 = b"<?php\necho 'x 9.0';\n";
+    let x_91 = b"<?php\necho 'x 9.1';\n";
+
+    write(root, "wp-includes/version.php", version_90);
+    write(root, "wp-login.php", login);
+    write(root, "wp-admin/admin.php", admin_91);
+    write(root, "wp-includes/class-only-in-91.php", new_91);
+    write(
+        root,
+        "wp-includes/x.php",
+        b"<?php\necho 'x';\n// changed by someone\n",
+    );
+    if with_maintenance {
+        write(root, ".maintenance", b"<?php $upgrading = 1796777521; ?>");
+    }
+
+    let bundle = "wp-content/upgrade/wordpress-9.1-new-bundled-AbCd1234Ef/wordpress";
+    for (rel, data) in [
+        ("wp-includes/version.php", &version_91[..]),
+        ("wp-login.php", &login[..]),
+        ("wp-admin/admin.php", &admin_91[..]),
+        ("wp-includes/class-only-in-91.php", &new_91[..]),
+        ("wp-includes/x.php", &x_91[..]),
+    ] {
+        write(root, &format!("{bundle}/{rel}"), data);
+    }
+
+    let m90 = serde_json::json!({ "checksums": {
+        "wp-includes/version.php": md5_hex(version_90),
+        "wp-login.php": md5_hex(login),
+        "wp-admin/admin.php": md5_hex(admin_90),
+        "wp-includes/x.php": md5_hex(x_90),
+        "wp-includes/removed-in-91.php": "00000000000000000000000000000000",
+    }});
+    let m91 = serde_json::json!({ "checksums": {
+        "wp-includes/version.php": md5_hex(version_91),
+        "wp-login.php": md5_hex(login),
+        "wp-admin/admin.php": md5_hex(admin_91),
+        "wp-includes/class-only-in-91.php": md5_hex(new_91),
+        "wp-includes/x.php": md5_hex(x_91),
+    }});
+    write(
+        cache.path(),
+        "core/9.0-en_US.json",
+        m90.to_string().as_bytes(),
+    );
+    write(
+        cache.path(),
+        "core/9.1-en_US.json",
+        m91.to_string().as_bytes(),
+    );
+    (site, cache)
+}
+
+#[test]
+fn interrupted_update_is_one_finding_not_hundreds() {
+    let (site, cache) = interrupted_update_fixture(true);
+    let out = Command::cargo_bin("wpware")
+        .unwrap()
+        .args(["scan", "--offline", "--json", "--lang", "en", "--cache-dir"])
+        .arg(cache.path())
+        .arg(site.path())
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let ids: Vec<(String, String)> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["rule_id"].as_str().unwrap().to_owned(),
+                f["path"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+
+    // Files that match 9.1 are neither "modified" nor "unknown", files only 9.0
+    // had are not "missing", and the unpacked release is verified, not scanned.
+    assert_eq!(
+        ids,
+        [
+            ("core.modified".to_owned(), "wp-includes/x.php".to_owned()),
+            (
+                "core.update_interrupted".to_owned(),
+                ".maintenance".to_owned()
+            ),
+        ],
+        "{v:#}"
+    );
+    assert_eq!(out.status.code(), Some(3));
+
+    let f = &v["findings"][1];
+    assert_eq!(f["severity"], "medium");
+    let reason = f["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("from WordPress 9.0 to 9.1 started at 2026-12-09 00:52 UTC"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("2 core files are already 9.1 and 2 are still 9.0"),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("has 5 of 5 core files matching the official 9.1."),
+        "{reason}"
+    );
+    assert!(
+        f["next_step"]
+            .as_str()
+            .unwrap()
+            .contains("copy the unpacked release")
+    );
+}
+
+#[test]
+fn interrupted_update_without_maintenance_points_at_the_bundle() {
+    let (site, cache) = interrupted_update_fixture(false);
+    let (v, _) = run_json(site.path(), cache.path());
+    let f = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["rule_id"] == "core.update_interrupted")
+        .expect("finding");
+    assert_eq!(
+        f["path"],
+        "wp-content/upgrade/wordpress-9.1-new-bundled-AbCd1234Ef/wordpress"
+    );
+    assert!(
+        f["reason"]
+            .as_str()
+            .unwrap()
+            .contains("WordPress 9.0 から 9.1 への更新が始まり、終わっていません。")
+    );
+}
+
+#[test]
+fn leftover_release_for_the_installed_version_is_quiet() {
+    let site = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let root = site.path();
+    let version = b"<?php\n$wp_version = '9.1';\n";
+    write(root, "wp-includes/version.php", version);
+    write(
+        root,
+        "wp-content/upgrade/wordpress-9.1-no-content-Zz9Yy8Xx/wordpress/wp-includes/version.php",
+        version,
+    );
+    let m = serde_json::json!({ "checksums": { "wp-includes/version.php": md5_hex(version) } });
+    write(
+        cache.path(),
+        "core/9.1-en_US.json",
+        m.to_string().as_bytes(),
+    );
+    let (v, code) = run_json(site.path(), cache.path());
+    assert_eq!(code, 0, "{v:#}");
+    assert!(v["findings"].as_array().unwrap().is_empty(), "{v:#}");
+}
