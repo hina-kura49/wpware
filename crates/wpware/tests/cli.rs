@@ -574,3 +574,146 @@ fn leftover_release_for_the_installed_version_is_quiet() {
     assert_eq!(code, 0, "{v:#}");
     assert!(v["findings"].as_array().unwrap().is_empty(), "{v:#}");
 }
+
+fn run_baseline(site: &Path, cache: &Path, baseline: &Path, extra: &[&str]) -> (Value, i32) {
+    let out = Command::cargo_bin("wpware")
+        .unwrap()
+        .args(["scan", "--offline", "--json", "--lang", "en", "--cache-dir"])
+        .arg(cache)
+        .arg("--baseline")
+        .arg(baseline)
+        .args(extra)
+        .arg(site)
+        .output()
+        .unwrap();
+    (
+        serde_json::from_slice(&out.stdout).unwrap(),
+        out.status.code().unwrap(),
+    )
+}
+
+fn findings(v: &Value) -> Vec<(String, String)> {
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["rule_id"].as_str().unwrap().to_owned(),
+                f["path"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn baseline_reports_only_what_is_new() {
+    let (site, cache) = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let baseline = dir.path().join("state/site.json");
+    let root = site.path();
+
+    // First run: everything is reported and the baseline is written.
+    let (v, code) = run_baseline(root, cache.path(), &baseline, &[]);
+    assert_eq!(code, 4, "{v:#}");
+    assert_eq!(v["baseline"]["created"], true);
+    assert!(baseline.is_file());
+    let first = findings(&v).len();
+    assert!(first > 5);
+
+    // Nothing changed: quiet night.
+    let (v, code) = run_baseline(root, cache.path(), &baseline, &[]);
+    assert_eq!(code, 0, "{v:#}");
+    assert!(findings(&v).is_empty(), "{v:#}");
+    assert_eq!(v["baseline"]["known"], first);
+
+    // A theme gets a new PHP file and an edited one, a lookalike file is
+    // removed, and a core file is updated to a new official release.
+    write(
+        root,
+        "wp-content/themes/plain/inc/helpers.php",
+        b"<?php\nfunction plain_helper() { return 1; }\n",
+    );
+    write(
+        root,
+        "wp-content/themes/plain/functions.php",
+        b"<?php\nfunction plain_setup() {\n    add_theme_support( 'title-tag' );\n}\n",
+    );
+    std::fs::remove_file(root.join("wp-c0nfig.php")).unwrap();
+    let login_new = b"<?php\n// login page (fixture, new release)\necho 'login';\n";
+    write(root, "wp-login.php", login_new);
+    let manifest_path = cache.path().join("core/9.0.0-test-ja.json");
+    let mut m: Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    m["checksums"]["wp-login.php"] = Value::String(md5_hex(login_new));
+    std::fs::write(&manifest_path, m.to_string()).unwrap();
+
+    let (v, code) = run_baseline(root, cache.path(), &baseline, &[]);
+    assert_eq!(
+        findings(&v),
+        [
+            (
+                "baseline.added".to_owned(),
+                "wp-content/themes/plain/inc/helpers.php".to_owned()
+            ),
+            (
+                "baseline.modified".to_owned(),
+                "wp-content/themes/plain/functions.php".to_owned()
+            ),
+            ("baseline.removed".to_owned(), "wp-c0nfig.php".to_owned()),
+        ],
+        "{v:#}"
+    );
+    assert_eq!(code, 2);
+    let b = &v["baseline"];
+    assert_eq!(
+        (
+            b["added"].as_u64(),
+            b["modified"].as_u64(),
+            b["removed"].as_u64()
+        ),
+        (Some(1), Some(1), Some(1))
+    );
+
+    // Without --update-baseline the same changes are reported again...
+    let (_, code) = run_baseline(root, cache.path(), &baseline, &[]);
+    assert_eq!(code, 2);
+    // ...until the state is accepted.
+    let (v, code) = run_baseline(root, cache.path(), &baseline, &["--update-baseline"]);
+    assert_eq!(code, 2);
+    assert_eq!(v["baseline"]["updated"], true);
+    let (v, code) = run_baseline(root, cache.path(), &baseline, &[]);
+    assert_eq!(code, 0, "{v:#}");
+    assert!(findings(&v).is_empty());
+}
+
+#[test]
+fn baseline_text_report_and_bad_file() {
+    let (site, cache) = fixture();
+    let dir = tempfile::tempdir().unwrap();
+    let baseline = dir.path().join("b.json");
+    let text = |args: &[&str]| {
+        let out = Command::cargo_bin("wpware")
+            .unwrap()
+            .args(["scan", "--offline", "--cache-dir"])
+            .arg(cache.path())
+            .arg("--baseline")
+            .arg(&baseline)
+            .args(args)
+            .arg(site.path())
+            .output()
+            .unwrap();
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            out.status.code().unwrap(),
+        )
+    };
+    let (t, _) = text(&[]);
+    assert!(t.contains("基準のファイル"), "{t}");
+    let (t, code) = text(&[]);
+    assert_eq!(code, 0);
+    assert!(t.contains("前からある"), "{t}");
+
+    std::fs::write(&baseline, "{not json").unwrap();
+    let (_, code) = text(&[]);
+    assert_eq!(code, 1);
+}

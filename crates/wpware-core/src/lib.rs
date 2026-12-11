@@ -4,6 +4,7 @@
 //! follows symbolic links, and only talks to wordpress.org to fetch the
 //! official checksums.
 
+pub mod baseline;
 pub mod checksums;
 pub mod deobf;
 pub mod finding;
