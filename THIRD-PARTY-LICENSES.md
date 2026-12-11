@@ -15,20 +15,20 @@ WPware includes the following third-party crates. Their licenses are reproduced 
 ## Apache License 2.0
 
 Used by:
-- cranelift-bforest 0.135.10
-- cranelift-codegen-meta 0.135.10
-- cranelift-codegen-shared 0.135.10
-- cranelift-codegen 0.135.10
-- cranelift-control 0.135.10
-- cranelift-entity 0.135.10
-- cranelift-frontend 0.135.10
-- cranelift-native 0.135.10
+- cranelift-bforest 0.135.11
+- cranelift-codegen-meta 0.135.11
+- cranelift-codegen-shared 0.135.11
+- cranelift-codegen 0.135.11
+- cranelift-control 0.135.11
+- cranelift-entity 0.135.11
+- cranelift-frontend 0.135.11
+- cranelift-native 0.135.11
 - regalloc2 0.15.3
 - target-lexicon 0.13.6
-- wasmtime-environ 48.0.10
-- wasmtime-internal-cranelift 48.0.10
-- wasmtime-internal-unwinder 48.0.10
-- wasmtime 48.0.10
+- wasmtime-environ 48.0.11
+- wasmtime-internal-cranelift 48.0.11
+- wasmtime-internal-unwinder 48.0.11
+- wasmtime 48.0.11
 
 ```
 
@@ -751,17 +751,17 @@ limitations under the License.
 ## Apache License 2.0
 
 Used by:
-- cranelift-assembler-x64-meta 0.135.10
-- cranelift-assembler-x64 0.135.10
-- cranelift-bitset 0.135.10
-- cranelift-isle 0.135.10
-- cranelift-srcgen 0.135.10
-- pulley-interpreter 48.0.10
-- pulley-macros 48.0.10
-- wasmtime-internal-component-util 48.0.10
-- wasmtime-internal-core 48.0.10
-- wasmtime-internal-jit-icache-coherence 48.0.10
-- wasmtime-internal-versioned-export-macros 48.0.10
+- cranelift-assembler-x64-meta 0.135.11
+- cranelift-assembler-x64 0.135.11
+- cranelift-bitset 0.135.11
+- cranelift-isle 0.135.11
+- cranelift-srcgen 0.135.11
+- pulley-interpreter 48.0.11
+- pulley-macros 48.0.11
+- wasmtime-internal-component-util 48.0.11
+- wasmtime-internal-core 48.0.11
+- wasmtime-internal-jit-icache-coherence 48.0.11
+- wasmtime-internal-versioned-export-macros 48.0.11
 
 ```
 Apache License
@@ -3925,10 +3925,10 @@ Used by:
 - rustix 1.1.6
 - rustversion 1.0.23
 - semver 1.0.28
-- serde 1.0.229
-- serde_core 1.0.229
-- serde_derive 1.0.229
-- serde_json 1.0.154
+- serde 1.0.230
+- serde_core 1.0.230
+- serde_derive 1.0.230
+- serde_json 1.0.157
 - syn 2.0.119
 - syn 3.0.10
 - thiserror-impl 1.0.69
