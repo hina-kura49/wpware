@@ -147,6 +147,8 @@ wpware scan [オプション] <フォルダ>
 | `--rules <FILE>` | 自分の YARA のルールを足す。何度でも指定できます |
 | `--max-size <BYTES>` | これより大きいファイルは読まない（既定は 16 MiB）。読まなかったファイルは結果に書きます |
 | `--fail-on <LEVEL>` | この深刻度以上が見つかったら、0 以外で終わる（既定は `low`） |
+| `--baseline <FILE>` | 基準のファイルと比べ、新しく出たものだけを出す。初回はファイルを作る。[新しく出たものだけを出す](#新しく出たものだけを出す) を参照 |
+| `--update-baseline` | 比べたあと、基準を今の状態に置き換える |
 | `--show <LEVEL>` | 文章の結果に出す深刻度の下限（既定は `low`） |
 | `--ignore-file <FILE>` | 確認済みのものを、TOML のファイルに書いて除外する（[確認済みのものを除外する](#確認済みのものを除外する) を参照） |
 | `--emit-ignore` | 結果の代わりに、今の結果から除外のファイルの下書きを出す |
@@ -185,11 +187,29 @@ reason = "ホスティング会社が置いたもの"            # 必須
 - 除外したものも消えてはいません。文章の結果には件数が出て、`--json` には `suppressed` に一覧が入ります。
 - **除外のファイルはサイトの外に置いてください。** 調べるフォルダの中から勝手に読むことはしません。中にあるファイルを指定したときは注意を出します。サイトに書き込める攻撃者が、除外のファイルで自分のファイルを隠せてしまうためです。
 
+### 新しく出たものだけを出す
+
+何度も調べるときは、サイトの外に「基準（baseline）」のファイルを置きます。初回の実行で作られ、次からは基準にあった指摘を省き、基準のあとに増えた・変わった・消えた PHP とサーバーの設定のファイル（`.htaccess`・`.user.ini`・`php.ini`・`web.config`）を知らせます。
+
+```sh
+wpware scan /var/www/html --baseline ~/.wpware/site.json --fail-on medium
+```
+
+| ID | 深刻度 | 内容 |
+|---|---|---|
+| `baseline.added` | 中 | 基準のときに無かった PHP・設定のファイル |
+| `baseline.modified` | 低 | 中身が変わった PHP・設定のファイル |
+| `baseline.removed` | 参考 | 消えた PHP・設定のファイル |
+
+- wordpress.org の公式のファイルと一致するものは「変化」として出さないので、本体やプラグインの更新では静かです。テーマの編集や、有料のプラグインの更新は出ます。
+- 基準は**自動では更新しません**。仕込まれたファイルは、確認して `--update-baseline` を付けて 1 回動かすまで、毎回出続けます。
+- 基準のファイルに入るのは、パス・大きさ・SHA-256 だけで、ファイルの中身は入りません。攻撃者に書き換えられないよう、サイトの外に置いてください。
+
 ### 毎晩 cron で調べる
 
 ```cron
-# 「高」以上が見つかったときだけ、結果をメールで送る
-0 3 * * *  wpware scan /var/www/html --fail-on high > /tmp/wpware.txt 2>&1 || mail -s "WPware: $(hostname) を確認" you@example.com < /tmp/wpware.txt
+# 新しく「中」以上が出たときだけ、結果をメールで送る
+0 3 * * *  wpware scan /var/www/html --baseline ~/.wpware/site.json --fail-on medium > /tmp/wpware.txt 2>&1 || mail -s "WPware: $(hostname) を確認" you@example.com < /tmp/wpware.txt
 ```
 
 ### GitHub Action として使う

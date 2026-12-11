@@ -143,6 +143,8 @@ wpware scan [OPTIONS] <PATH>
 | `--rules <FILE>` | Load extra YARA rules. Can be repeated. Their matches show up as `yara.userN.<rule>`. |
 | `--max-size <BYTES>` | Skip files larger than this (default 16 MiB). Skipped files are listed in the report. |
 | `--fail-on <LEVEL>` | Lowest severity that makes the exit code non-zero (default `low`). |
+| `--baseline <FILE>` | Compare with a baseline and report only what is new. The file is created on the first run. See [Reporting only what is new](#reporting-only-what-is-new). |
+| `--update-baseline` | After comparing, replace the baseline with the current state. |
 | `--show <LEVEL>` | Lowest severity printed in the text report (default `low`). |
 | `--ignore-file <FILE>` | Silence reviewed findings listed in a TOML file. See [Ignoring reviewed findings](#ignoring-reviewed-findings). |
 | `--emit-ignore` | Print an ignore-file template for the current findings instead of the report. |
@@ -201,11 +203,29 @@ reason = "Installed by the hosting provider"    # required
 - Silenced findings are not lost. The text report shows how many there were, and `--json` lists them under `suppressed`.
 - **Keep the ignore file outside the site.** WPware never loads one from the scanned folder on its own, and it warns if you pass one that lives there, because an attacker who can write to the site could use it to hide their files.
 
+### Reporting only what is new
+
+For repeated scans, keep a baseline outside the site. The first run writes it; later runs hide findings it already had and report PHP and server-config files (`.htaccess`, `.user.ini`, `php.ini`, `web.config`) that were added, modified or removed since then.
+
+```sh
+wpware scan /var/www/html --baseline ~/.wpware/site.json --fail-on medium
+```
+
+| ID | Severity | What |
+|---|---|---|
+| `baseline.added` | medium | A PHP or config file that did not exist at the baseline. |
+| `baseline.modified` | low | A PHP or config file whose content changed. |
+| `baseline.removed` | info | A PHP or config file that is gone. |
+
+- Files that match official wordpress.org checksums are never "changes", so core and plugin updates stay quiet. Theme edits and premium plugin updates do show up.
+- The baseline is **not** updated automatically. A planted file keeps showing up on every run until you review it and run once with `--update-baseline`.
+- The file holds paths, sizes and SHA-256 hashes only, no file contents. Keep it outside the site so an attacker cannot rewrite it.
+
 ### Nightly cron
 
 ```cron
-# Mail the report only when something at "high" or above shows up
-0 3 * * *  wpware scan /var/www/html --lang en --fail-on high > /tmp/wpware.txt 2>&1 || mail -s "WPware: check $(hostname)" you@example.com < /tmp/wpware.txt
+# Mail the report only when something new at "medium" or above shows up
+0 3 * * *  wpware scan /var/www/html --lang en --baseline ~/.wpware/site.json --fail-on medium > /tmp/wpware.txt 2>&1 || mail -s "WPware: check $(hostname)" you@example.com < /tmp/wpware.txt
 ```
 
 ### GitHub Action

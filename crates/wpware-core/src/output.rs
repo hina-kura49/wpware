@@ -155,6 +155,9 @@ pub fn human(r: &Report, min: Severity, color: bool) -> String {
             )
         );
     }
+    if let Some(b) = &r.baseline {
+        let _ = writeln!(s, "{}", baseline_line(b, l));
+    }
     for n in &r.notes {
         let _ = writeln!(s, "{} {n}", l.pick("メモ:", "Note:"));
     }
@@ -288,4 +291,31 @@ fn security_severity(s: Severity) -> &'static str {
         Severity::Low => "3.0",
         Severity::Info => "0.0",
     }
+}
+
+fn baseline_line(b: &crate::baseline::Summary, l: Lang) -> String {
+    if b.created {
+        return l.pick(
+            format!("基準のファイル {} を作りました。次からは、これと比べて新しいものだけを出します。", b.path),
+            format!("Created the baseline {}. From now on only what is new compared with it is reported.", b.path),
+        );
+    }
+    let when = crate::scan::format_utc(b.created_at);
+    let mut line = l.pick(
+        format!(
+            "基準 {}（{when}）と比べました: 前からある {} 件は省きました。ファイルの変化は 追加 {} / 変更 {} / 削除 {}。",
+            b.path, b.known, b.added, b.modified, b.removed
+        ),
+        format!(
+            "Compared with the baseline {} ({when}): {} known finding(s) hidden. Files added {} / modified {} / removed {}.",
+            b.path, b.known, b.added, b.modified, b.removed
+        ),
+    );
+    if b.updated {
+        line.push_str(l.pick(
+            "基準を今の状態に更新しました。",
+            " The baseline now holds the current state.",
+        ));
+    }
+    line
 }

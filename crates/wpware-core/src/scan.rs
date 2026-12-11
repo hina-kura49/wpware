@@ -82,6 +82,23 @@ pub struct Report {
     /// Findings silenced by the ignore file (kept for auditing).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub suppressed: Vec<Suppressed>,
+    /// Comparison with a baseline file, when `--baseline` was used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<crate::baseline::Summary>,
+    /// Every regular file seen, with its hash (used to write baselines).
+    #[serde(skip)]
+    pub files: Vec<FileRecord>,
+}
+
+/// State of one file at scan time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRecord {
+    pub path: String,
+    pub size: u64,
+    /// `None` when the file was too large to read.
+    pub sha256: Option<String>,
+    /// Matched official wordpress.org checksums.
+    pub official: bool,
 }
 
 impl Report {
@@ -373,6 +390,7 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         core_match: Option<CoreMatch>,
         /// For files of an unpacked update release: whether they matched.
         bundle_match: Option<bool>,
+        record: Option<FileRecord>,
     }
 
     let results: Vec<FileResult> = entries
@@ -386,10 +404,17 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                     skipped: None,
                     core_match: None,
                     bundle_match: None,
+                    record: None,
                 };
                 let data = match read_limited(&e.abs, opts.max_file_size) {
                     Ok(Some(d)) => d,
                     Ok(None) => {
+                        out.record = Some(FileRecord {
+                            path: e.rel.clone(),
+                            size: std::fs::metadata(&e.abs).map_or(0, |m| m.len()),
+                            sha256: None,
+                            official: false,
+                        });
                         out.skipped = Some(Skipped {
                             path: e.rel.clone(),
                             reason: l.pick(
@@ -407,11 +432,17 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                         return out;
                     }
                 };
+                let sha = hex::encode(Sha256::digest(&data));
+                out.record = Some(FileRecord {
+                    path: e.rel.clone(),
+                    size: data.len() as u64,
+                    sha256: Some(sha.clone()),
+                    official: false,
+                });
 
                 match expect(&e.rel) {
                     Some(exp) => {
                         let md5 = hex::encode(Md5::digest(&data));
-                        let sha = hex::encode(Sha256::digest(&data));
                         let matched = match &exp {
                             Expect::Core { current, target } => {
                                 if current.is_some_and(|h| h.matches(&md5, &sha)) {
@@ -435,6 +466,9 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                         };
                         if matched {
                             out.official = true;
+                            if let Some(r) = &mut out.record {
+                                r.official = true;
+                            }
                             return out;
                         }
                         out.findings.push(match exp {
@@ -494,7 +528,6 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
 
                 content_checks(&e.rel, &data, scanner, &opts.thresholds, l, &mut out.findings, &mut out.skipped);
                 if !out.findings.is_empty() {
-                    let sha = hex::encode(Sha256::digest(&data));
                     for f in &mut out.findings {
                         f.sha256 = Some(sha.clone());
                     }
@@ -505,6 +538,7 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         .collect();
 
     let mut files_official = 0;
+    let mut files = Vec::new();
     let mut tally = UpdateTally::default();
     for r in results {
         files_official += usize::from(r.official);
@@ -520,6 +554,7 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         }
         findings.extend(r.findings);
         skipped.extend(r.skipped);
+        files.extend(r.record);
     }
     if let Some(p) = &pending {
         tally.bundle_expected = bundle_manifest.filter(|_| p.bundle.is_some()).map(|m| {
@@ -565,6 +600,8 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         skipped,
         findings,
         suppressed,
+        baseline: None,
+        files,
     })
 }
 
@@ -918,7 +955,7 @@ fn update_finding(
 }
 
 /// `2026-12-09 00:52 UTC` from a Unix time, without a date library.
-fn format_utc(secs: i64) -> String {
+pub(crate) fn format_utc(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     // Howard Hinnant's civil-from-days.

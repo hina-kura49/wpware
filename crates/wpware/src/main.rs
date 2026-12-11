@@ -80,6 +80,13 @@ struct ScanArgs {
     /// Print an ignore-file template for the current findings instead of the report
     #[arg(long, conflicts_with_all = ["json", "sarif"])]
     emit_ignore: bool,
+    /// Compare with this baseline file and report only what is new
+    /// (the file is created on the first run)
+    #[arg(long, value_name = "FILE")]
+    baseline: Option<PathBuf>,
+    /// After comparing, replace the baseline with the current state
+    #[arg(long, requires = "baseline")]
+    update_baseline: bool,
     /// Language of the report: ja (Japanese) or en (English)
     #[arg(long, value_enum, default_value = "ja")]
     lang: LangArg,
@@ -168,7 +175,10 @@ fn run(args: ScanArgs) -> anyhow::Result<u8> {
     }
 
     let lang = opts.lang;
-    let report = scan(&args.path, &opts)?;
+    let mut report = scan(&args.path, &opts)?;
+    if let Some(path) = &args.baseline {
+        compare_with_baseline(&mut report, path, &args.path, args.update_baseline, &opts)?;
+    }
 
     let text = if args.emit_ignore {
         wpware_core::ignore::template(&report.findings)
@@ -195,6 +205,96 @@ fn run(args: ScanArgs) -> anyhow::Result<u8> {
         None => print!("{text}"),
     }
     Ok(exit_code(report.max_severity(), args.fail_on.into()))
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Load the baseline (or create it on the first run), drop known findings and
+/// add file changes; with `update`, store the current state afterwards.
+fn compare_with_baseline(
+    report: &mut wpware_core::Report,
+    path: &std::path::Path,
+    root: &std::path::Path,
+    update: bool,
+    opts: &Options,
+) -> anyhow::Result<()> {
+    use wpware_core::baseline::{Baseline, Summary, apply};
+    let l = opts.lang;
+    let shown = path.display().to_string();
+    // A baseline inside the site could be swapped by an attacker to hide a web shell.
+    if let (Some(dir), Ok(root)) = (path.parent(), root.canonicalize())
+        && let Ok(dir) = (if dir.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            dir
+        })
+        .canonicalize()
+        && dir.starts_with(&root)
+    {
+        eprintln!(
+            "{}",
+            l.pick(
+                "注意: 基準のファイルが、調べるフォルダの中にあります。攻撃者に書き換えられないよう、サイトの外に置いてください。",
+                "warning: the baseline file is inside the scanned folder; keep it outside the site so an attacker cannot edit it.",
+            )
+        );
+    }
+    let snapshot = Baseline::from_report(report, now());
+    let save = |b: &Baseline| {
+        b.save(path).with_context(|| {
+            l.pick(
+                format!("基準のファイル {shown} に書けません"),
+                format!("cannot write baseline {shown}"),
+            )
+        })
+    };
+    match std::fs::read_to_string(path) {
+        Ok(src) => {
+            let base = Baseline::parse(&src).map_err(|e| {
+                anyhow::anyhow!(
+                    "{}: {e}",
+                    l.pick(
+                        format!("基準のファイル {shown} を読めません"),
+                        format!("invalid baseline {shown}"),
+                    )
+                )
+            })?;
+            apply(report, &base, opts.ignore.as_deref(), &shown);
+            if update {
+                save(&snapshot)?;
+                if let Some(s) = &mut report.baseline {
+                    s.updated = true;
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            save(&snapshot)?;
+            report.baseline = Some(Summary {
+                path: shown,
+                created: true,
+                updated: false,
+                created_at: snapshot.created_at,
+                known: 0,
+                added: 0,
+                modified: 0,
+                removed: 0,
+            });
+        }
+        Err(e) => {
+            return Err(anyhow::anyhow!(
+                "{}: {e}",
+                l.pick(
+                    format!("基準のファイル {shown} を読めません"),
+                    format!("cannot read baseline {shown}"),
+                )
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {
