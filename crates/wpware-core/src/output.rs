@@ -37,98 +37,7 @@ pub fn human(r: &Report, min: Severity, color: bool) -> String {
     );
     s.push('\n');
 
-    let shown: Vec<_> = r.findings.iter().filter(|f| f.severity >= min).collect();
-    if shown.is_empty() {
-        s.push_str(l.pick(
-            "怪しいファイルは見つかりませんでした。\n",
-            "No suspicious files found.\n",
-        ));
-    }
-    // Group by file, keeping the order of the most severe finding of each file.
-    let mut groups: Vec<(&str, Vec<&crate::finding::Finding>)> = Vec::new();
-    for f in &shown {
-        match groups.iter_mut().find(|(p, _)| *p == f.path) {
-            Some((_, v)) => v.push(f),
-            None => groups.push((&f.path, vec![f])),
-        }
-    }
-    for (path, items) in &groups {
-        let top = items[0];
-        let _ = writeln!(
-            s,
-            "{} {}",
-            badge(top.severity, l, color),
-            paint(path, "1", color)
-        );
-        for f in items {
-            let line = f.line.map_or(String::new(), |n| {
-                l.pick(format!("（{n} 行目）"), format!(" (line {n})"))
-            });
-            let sev = if items.len() > 1 {
-                format!(" [{}]", f.severity.label(l))
-            } else {
-                String::new()
-            };
-            let _ = writeln!(s, "  ● {}{line}{sev}", paint(&f.title, "1", color));
-            if !f.reason.is_empty() {
-                let _ = writeln!(s, "    {}", f.reason);
-            }
-            if let Some(u) = &f.deobfuscated {
-                let n = u.layers.len();
-                let chain = u.layers.join(" → ");
-                let head = match (l, u.sink.as_deref()) {
-                    (Lang::Ja, Some(k)) => format!(
-                        "ほどいた中身: {n} 段の難読化（{chain}）をほどくと、{k} で実行される次のコードになります:"
-                    ),
-                    (Lang::Ja, None) => {
-                        format!("ほどいた中身: {n} 段の難読化（{chain}）をほどくと:")
-                    }
-                    (Lang::En, Some(k)) => {
-                        format!("Unwrapped {n} layer(s) ({chain}); this is the code passed to {k}:")
-                    }
-                    (Lang::En, None) => format!("Unwrapped {n} layer(s) ({chain}):"),
-                };
-                let _ = writeln!(s, "    {head}");
-                let _ = writeln!(s, "      {}", paint(&u.excerpt, "32", color));
-            }
-            let _ = writeln!(s, "    {}", paint(&format!("({})", f.rule_id), "2", color));
-        }
-        let _ = writeln!(
-            s,
-            "  {} {}",
-            paint(l.pick("→ 次にすること:", "→ Next step:"), "36", color),
-            top.next_step
-        );
-        s.push('\n');
-    }
-
-    let mut counts: BTreeMap<Severity, usize> = BTreeMap::new();
-    for f in &r.findings {
-        *counts.entry(f.severity).or_default() += 1;
-    }
-    let summary: Vec<String> = [
-        Severity::Critical,
-        Severity::High,
-        Severity::Medium,
-        Severity::Low,
-        Severity::Info,
-    ]
-    .iter()
-    .map(|sev| {
-        format!(
-            "{} {}",
-            l.pick(sev.label_ja(), &sev.to_string()),
-            counts.get(sev).copied().unwrap_or(0)
-        )
-    })
-    .collect();
-    let _ = writeln!(
-        s,
-        "{} {}",
-        l.pick("まとめ:", "Summary:"),
-        summary.join(" / ")
-    );
-    let hidden = r.findings.len() - shown.len();
+    let hidden = render_findings(&mut s, &r.findings, min, color, l);
     if hidden > 0 {
         let _ = writeln!(
             s,
@@ -185,7 +94,7 @@ pub fn human(r: &Report, min: Severity, color: bool) -> String {
             );
         }
     }
-    if !shown.is_empty() {
+    if r.findings.len() > hidden {
         s.push_str(l.pick(
             "\n見つかったものには、正常なファイルの誤検知が混ざることがあります。ファイルを消す前に、まずバックアップを取ってください。判断に迷ったら、専門家に相談してください。\n",
             "\nFindings can include false positives. Take a backup before deleting anything, and ask a professional if you are unsure.\n",
@@ -318,4 +227,148 @@ fn baseline_line(b: &crate::baseline::Summary, l: Lang) -> String {
         ));
     }
     line
+}
+
+/// Findings grouped by file, then the per-severity summary. Returns how many
+/// findings were hidden by `min`.
+fn render_findings(
+    s: &mut String,
+    findings: &[crate::finding::Finding],
+    min: Severity,
+    color: bool,
+    l: Lang,
+) -> usize {
+    let shown: Vec<_> = findings.iter().filter(|f| f.severity >= min).collect();
+    if shown.is_empty() {
+        s.push_str(l.pick(
+            "怪しいファイルは見つかりませんでした。\n",
+            "No suspicious files found.\n",
+        ));
+    }
+    // Group by file, keeping the order of the most severe finding of each file.
+    let mut groups: Vec<(&str, Vec<&crate::finding::Finding>)> = Vec::new();
+    for f in &shown {
+        match groups.iter_mut().find(|(p, _)| *p == f.path) {
+            Some((_, v)) => v.push(f),
+            None => groups.push((&f.path, vec![f])),
+        }
+    }
+    for (path, items) in &groups {
+        let top = items[0];
+        let _ = writeln!(
+            *s,
+            "{} {}",
+            badge(top.severity, l, color),
+            paint(path, "1", color)
+        );
+        for f in items {
+            let line = f.line.map_or(String::new(), |n| {
+                l.pick(format!("（{n} 行目）"), format!(" (line {n})"))
+            });
+            let sev = if items.len() > 1 {
+                format!(" [{}]", f.severity.label(l))
+            } else {
+                String::new()
+            };
+            let _ = writeln!(*s, "  ● {}{line}{sev}", paint(&f.title, "1", color));
+            if !f.reason.is_empty() {
+                let _ = writeln!(*s, "    {}", f.reason);
+            }
+            if let Some(u) = &f.deobfuscated {
+                let n = u.layers.len();
+                let chain = u.layers.join(" → ");
+                let head = match (l, u.sink.as_deref()) {
+                    (Lang::Ja, Some(k)) => format!(
+                        "ほどいた中身: {n} 段の難読化（{chain}）をほどくと、{k} で実行される次のコードになります:"
+                    ),
+                    (Lang::Ja, None) => {
+                        format!("ほどいた中身: {n} 段の難読化（{chain}）をほどくと:")
+                    }
+                    (Lang::En, Some(k)) => {
+                        format!("Unwrapped {n} layer(s) ({chain}); this is the code passed to {k}:")
+                    }
+                    (Lang::En, None) => format!("Unwrapped {n} layer(s) ({chain}):"),
+                };
+                let _ = writeln!(*s, "    {head}");
+                let _ = writeln!(*s, "      {}", paint(&u.excerpt, "32", color));
+            }
+            let _ = writeln!(*s, "    {}", paint(&format!("({})", f.rule_id), "2", color));
+        }
+        let _ = writeln!(
+            *s,
+            "  {} {}",
+            paint(l.pick("→ 次にすること:", "→ Next step:"), "36", color),
+            top.next_step
+        );
+        s.push('\n');
+    }
+
+    let mut counts: BTreeMap<Severity, usize> = BTreeMap::new();
+    for f in findings {
+        *counts.entry(f.severity).or_default() += 1;
+    }
+    let summary: Vec<String> = [
+        Severity::Critical,
+        Severity::High,
+        Severity::Medium,
+        Severity::Low,
+        Severity::Info,
+    ]
+    .iter()
+    .map(|sev| {
+        format!(
+            "{} {}",
+            l.pick(sev.label_ja(), &sev.to_string()),
+            counts.get(sev).copied().unwrap_or(0)
+        )
+    })
+    .collect();
+    let _ = writeln!(
+        *s,
+        "{} {}",
+        l.pick("まとめ:", "Summary:"),
+        summary.join(" / ")
+    );
+    findings.len() - shown.len()
+}
+
+/// Human-readable report of `wpware db`.
+pub fn human_db(r: &crate::db::DbReport, min: Severity, color: bool) -> String {
+    let l = r.lang;
+    let mut s = String::new();
+    let _ = writeln!(s, "WPware {} — {}", r.version, r.root);
+    let _ = writeln!(
+        s,
+        "{}",
+        l.pick(
+            format!(
+                "データベース {}（接頭辞 {}）を読むだけで調べました。書き込みはしていません。",
+                r.database, r.table_prefix
+            ),
+            format!(
+                "Read database {} (prefix {}) in a read-only transaction. Nothing was written.",
+                r.database, r.table_prefix
+            ),
+        )
+    );
+    s.push('\n');
+    let hidden = render_findings(&mut s, &r.findings, min, color, l);
+    if hidden > 0 {
+        let _ = writeln!(
+            s,
+            "{}",
+            l.pick(
+                format!("（{hidden} 件は --show で指定した深刻度より低いので省きました。--show info ですべて表示できます）"),
+                format!("({hidden} below the --show level were hidden; use --show info to see everything)"),
+            )
+        );
+    }
+    s
+}
+
+/// JSON report of `wpware db`.
+pub fn json_db(r: &crate::db::DbReport) -> String {
+    let mut s = serde_json::to_string_pretty(r).expect("report serializes");
+    s.push('\n');
+    s
 }

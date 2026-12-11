@@ -187,6 +187,31 @@ reason = "ホスティング会社が置いたもの"            # 必須
 - 除外したものも消えてはいません。文章の結果には件数が出て、`--json` には `suppressed` に一覧が入ります。
 - **除外のファイルはサイトの外に置いてください。** 調べるフォルダの中から勝手に読むことはしません。中にあるファイルを指定したときは注意を出します。サイトに書き込める攻撃者が、除外のファイルで自分のファイルを隠せてしまうためです。
 
+### データベースを調べる
+
+乗っ取りの跡は、ファイルではなくデータベースに残ることもあります。`wpware db` は `wp-config.php` から接続先を読み（実行はしません）、**読むだけのトランザクション**の中で SELECT 文だけを流します。
+
+```sh
+wpware db /var/www/html
+wpware db /var/www/html --days 7 --fail-on high --json -o db.json
+```
+
+| ID | 深刻度 | 内容 |
+|---|---|---|
+| `db.option_php_payload` | 高 | オプションに、eval と解読の関数を組み合わせたコードがある（ほどいた中身も出す） |
+| `db.option_obfuscated_script` | 高 | オプション（ウィジェットやテーマの設定）に、難読化したスクリプトがある |
+| `db.post_obfuscated_script` | 高 | 公開中の記事に、`eval`・`atob`・`fromCharCode`・`document.write` などを使ったスクリプトがある |
+| `db.post_hidden_iframe` | 高 | 公開中の記事に、大きさ 0 や非表示の iframe がある |
+| `db.admin_recent` | 高 | `--days`（既定 30 日）以内に登録された管理者がいる |
+| `db.siteurl_mismatch` | 中 | `siteurl` と `home` のドメインが違う |
+| `db.post_external_script` | 中 | 公開中の記事が、ほかのドメインのスクリプトを読み込んでいる |
+| `db.active_plugin_missing` | 低 | 有効になっているプラグインのファイルが無い |
+| `db.admins` / `db.users_recent` | 参考 | 管理者の一覧と、最近登録したユーザー |
+
+- 接続先は、`wp-config.php` に文字列で書かれている必要があります。パスワードを環境変数から読む設定なら、`WPWARE_DB_PASSWORD` に入れてください。別の場所の `wp-config.php` は `--config` で指定します。
+- `DB_HOST` は `host`・`host:port`・`host:/path/to/socket` に対応します。`localhost` は PHP と同じく、いつものソケットを使います。
+- 通信は暗号化しないので、サーバーの上で（または SSH のトンネル越しに）動かしてください。パスワードは出力に出しません。
+
 ### 新しく出たものだけを出す
 
 何度も調べるときは、サイトの外に「基準（baseline）」のファイルを置きます。初回の実行で作られ、次からは基準にあった指摘を省き、基準のあとに増えた・変わった・消えた PHP とサーバーの設定のファイル（`.htaccess`・`.user.ini`・`php.ini`・`web.config`）を知らせます。

@@ -19,6 +19,7 @@ flate2 = "1"
 globset = "0.4"
 hex = "0.4"
 md-5 = "0.10"
+mysql = { version = "28", default-features = false, features = ["minimal-rust"] }
 rayon = "1"
 regex = "1"
 serde = { version = "1", features = ["derive"] }

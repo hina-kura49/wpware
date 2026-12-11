@@ -6,6 +6,7 @@
 
 pub mod baseline;
 pub mod checksums;
+pub mod db;
 pub mod deobf;
 pub mod finding;
 pub mod heuristics;

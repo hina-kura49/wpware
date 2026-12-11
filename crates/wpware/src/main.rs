@@ -17,6 +17,35 @@ struct Cli {
 enum Command {
     /// Scan a WordPress folder
     Scan(ScanArgs),
+    /// Check the WordPress database (read-only: SELECT statements only)
+    Db(DbArgs),
+}
+
+#[derive(clap::Args)]
+struct DbArgs {
+    /// WordPress folder (the one containing wp-config.php)
+    path: PathBuf,
+    /// Output JSON
+    #[arg(long)]
+    json: bool,
+    /// Write the report to a file instead of stdout
+    #[arg(short, long, value_name = "FILE")]
+    output: Option<PathBuf>,
+    /// wp-config.php to read (default: <PATH>/wp-config.php, then its parent folder)
+    #[arg(long, value_name = "FILE")]
+    config: Option<PathBuf>,
+    /// Users registered within this many days count as "recent"
+    #[arg(long, value_name = "DAYS", default_value_t = 30)]
+    days: u32,
+    /// Exit non-zero when a finding at or above this severity exists
+    #[arg(long, value_enum, default_value = "low")]
+    fail_on: Level,
+    /// Lowest severity shown in the text report
+    #[arg(long, value_enum, default_value = "low")]
+    show: Level,
+    /// Language of the report: ja (Japanese) or en (English)
+    #[arg(long, value_enum, default_value = "ja")]
+    lang: LangArg,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -297,10 +326,93 @@ fn compare_with_baseline(
     Ok(())
 }
 
+fn run_db(args: DbArgs) -> anyhow::Result<u8> {
+    use wpware_core::db;
+    let lang = match args.lang {
+        LangArg::Ja => Lang::Ja,
+        LangArg::En => Lang::En,
+    };
+    // WordPress also looks for wp-config.php one folder up.
+    let config = match &args.config {
+        Some(c) => c.clone(),
+        None => {
+            let here = args.path.join("wp-config.php");
+            let up = args.path.join("../wp-config.php");
+            if !here.is_file() && up.is_file() {
+                up
+            } else {
+                here
+            }
+        }
+    };
+    let src = std::fs::read(&config).with_context(|| {
+        lang.pick(
+            format!("{} を読めません", config.display()),
+            format!("cannot read {}", config.display()),
+        )
+    })?;
+    let mut cfg = db::parse_wp_config(&String::from_utf8_lossy(&src)).map_err(|e| {
+        anyhow::anyhow!(
+            "{}: {e}",
+            lang.pick(
+                format!("{} から接続先を読めません", config.display()),
+                format!("cannot read database settings from {}", config.display()),
+            )
+        )
+    })?;
+    // For configs that read the password from the environment.
+    if let Some(p) = std::env::var_os("WPWARE_DB_PASSWORD") {
+        cfg.password = p.to_string_lossy().into_owned();
+    }
+    eprintln!(
+        "{} {} ({})",
+        lang.pick("データベースを読んでいます:", "Reading database:"),
+        cfg.name,
+        args.path.display()
+    );
+    let snap = db::fetch(&cfg, args.days).map_err(|e| {
+        anyhow::anyhow!(
+            "{}: {e}",
+            lang.pick("データベースにつなげません", "cannot query the database")
+        )
+    })?;
+    let report = db::DbReport {
+        tool: "wpware",
+        version: env!("CARGO_PKG_VERSION"),
+        lang,
+        root: args.path.display().to_string(),
+        database: cfg.name.clone(),
+        table_prefix: cfg.prefix.clone(),
+        admins: snap.admins.clone(),
+        users_total: snap.users_total,
+        findings: db::analyze(&snap, &args.path, args.days, lang),
+    };
+    let text = if args.json {
+        output::json_db(&report)
+    } else {
+        use std::io::IsTerminal as _;
+        let color = args.output.is_none()
+            && std::io::stdout().is_terminal()
+            && std::env::var_os("NO_COLOR").is_none();
+        output::human_db(&report, args.show.into(), color)
+    };
+    match &args.output {
+        Some(p) => std::fs::write(p, text).with_context(|| {
+            lang.pick(
+                format!("{} に書けません", p.display()),
+                format!("cannot write {}", p.display()),
+            )
+        })?,
+        None => print!("{text}"),
+    }
+    Ok(exit_code(report.max_severity(), args.fail_on.into()))
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Scan(a) => run(a),
+        Command::Db(a) => run_db(a),
     };
     match result {
         Ok(code) => ExitCode::from(code),

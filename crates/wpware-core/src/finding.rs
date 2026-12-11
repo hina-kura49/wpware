@@ -107,6 +107,8 @@ pub enum Category {
     Location,
     /// Problems while scanning (unreadable file, size limit, symlink ...).
     Scan,
+    /// Something suspicious in the WordPress database (`wpware db`).
+    Database,
 }
 
 /// One suspicious thing found during a scan.
