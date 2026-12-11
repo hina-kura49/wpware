@@ -99,6 +99,7 @@ When a WordPress site is compromised, the first question is *"which files did th
 | `core.modified` | high | A WordPress core file differs from the official one. |
 | `core.unknown_file` | high | A file in `wp-admin/`, `wp-includes/` or the root `wp-*` files that is not part of WordPress. |
 | `core.missing` | info | An official core file is missing. |
+| `core.update_interrupted` | medium | A core update started but never finished (`.maintenance` or an unpacked release in `wp-content/upgrade/`). Files that already match the new release are not reported as modified. |
 | `plugin.modified` | high | A wordpress.org plugin file differs from the release with the same version. |
 | `plugin.unknown_file` | medium | A PHP file that is not part of that plugin release. |
 | `yara.eval_of_decoded_string` | critical | `eval` / `assert` / `create_function` applied to a decoded string. |

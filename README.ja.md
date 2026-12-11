@@ -103,6 +103,7 @@ WordPress が乗っ取られたとき、最初に知りたいのは「どのフ�
 | `core.modified` | 高 | WordPress 本体のファイルが、公式のものと違う |
 | `core.unknown_file` | 高 | `wp-admin/`・`wp-includes/`・ルートの `wp-*` に、公式に無いファイルがある |
 | `core.missing` | 参考 | 公式のファイルが無い |
+| `core.update_interrupted` | 中 | WordPress 本体の更新が途中で止まっている（`.maintenance` や `wp-content/upgrade/` の更新用のファイルが残っている）。新しい版と一致するファイルは「書き換え」として出さない |
 | `plugin.modified` | 高 | プラグインのファイルが、wordpress.org で配っている同じ版のものと違う |
 | `plugin.unknown_file` | 中 | プラグインの同じ版に無い PHP のファイルがある |
 | `yara.eval_of_decoded_string` | 重大 | 復号した文字列を `eval` / `assert` / `create_function` で実行している |

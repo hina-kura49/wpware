@@ -98,9 +98,128 @@ pub fn find_plugins(root: &Path) -> Vec<PluginInfo> {
     out
 }
 
+/// Traces of a core update that WordPress started but may not have finished.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingUpdate {
+    /// Unix time from `.maintenance` (`$upgrading = …;`), when that file exists.
+    pub maintenance_since: Option<i64>,
+    /// Version of the release unpacked under `wp-content/upgrade/`, if any.
+    pub target: Option<String>,
+    /// Relative path of the unpacked release root
+    /// (`wp-content/upgrade/wordpress-7.2-new-bundled-XXXX/wordpress`).
+    pub bundle: Option<String>,
+}
+
+static UPGRADING_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\$upgrading\s*=\s*(\d+)\s*;").unwrap());
+/// Working folders WordPress unpacks update packages into, such as
+/// `wordpress-7.2-new-bundled-6FRiZ6atofiUeqNi` or `wordpress-7.1.5-no-content-Ab12Cd`.
+static UPGRADE_DIR_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^wordpress-(\d+\.\d+(?:\.\d+)?(?:-(?:alpha|beta|RC)[0-9.\-]*?)?)(?:-(?:new-bundled|no-content|partial-[0-9.]+))?-[A-Za-z0-9]{4,}$",
+    )
+    .unwrap()
+});
+
+pub fn parse_maintenance(src: &str) -> Option<i64> {
+    UPGRADING_RE.captures(src)?.get(1)?.as_str().parse().ok()
+}
+
+/// Version from the name of an update working folder under `wp-content/upgrade/`.
+pub fn parse_upgrade_dir(name: &str) -> Option<String> {
+    Some(UPGRADE_DIR_RE.captures(name)?.get(1)?.as_str().to_owned())
+}
+
+/// Look for `.maintenance` and unpacked core releases in `wp-content/upgrade/`.
+/// Returns `None` when there is no trace of a core update at all.
+pub fn detect_pending_update(root: &Path) -> Option<PendingUpdate> {
+    let maintenance_since = std::fs::read(root.join(".maintenance"))
+        .ok()
+        .map(|b| parse_maintenance(&String::from_utf8_lossy(&b)).unwrap_or(0));
+
+    let mut found: Vec<(String, String)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(root.join("wp-content/upgrade")) {
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue; // also rejects symlinks
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(version) = parse_upgrade_dir(&name) else {
+                continue;
+            };
+            let inner = entry.path().join("wordpress");
+            if inner.join("wp-includes/version.php").is_file() {
+                found.push((version, format!("wp-content/upgrade/{name}/wordpress")));
+            }
+        }
+    }
+    // Several leftovers are unusual; prefer the newest version for a stable answer.
+    found.sort_by(|a, b| compare_versions(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)));
+    let (target, bundle) = found
+        .pop()
+        .map_or((None, None), |(v, b)| (Some(v), Some(b)));
+
+    if maintenance_since.is_none() && target.is_none() {
+        return None;
+    }
+    Some(PendingUpdate {
+        maintenance_since: maintenance_since.filter(|t| *t > 0),
+        target,
+        bundle,
+    })
+}
+
+/// Compare dotted versions numerically ("7.10" > "7.9"); suffixes sort after.
+fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let parts = |s: &str| -> Vec<u64> {
+        s.split(['.', '-'])
+            .map_while(|p| p.parse::<u64>().ok())
+            .collect()
+    };
+    parts(a).cmp(&parts(b)).then_with(|| a.cmp(b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maintenance_file() {
+        assert_eq!(
+            parse_maintenance("<?php $upgrading = 1796777521; ?>"),
+            Some(1796777521)
+        );
+        assert_eq!(parse_maintenance("<?php echo 1;"), None);
+    }
+
+    #[test]
+    fn upgrade_dir_names() {
+        assert_eq!(
+            parse_upgrade_dir("wordpress-7.2-new-bundled-6FRiZ6atofiUeqNi").as_deref(),
+            Some("7.2")
+        );
+        assert_eq!(
+            parse_upgrade_dir("wordpress-7.1.5-no-content-Ab12Cd").as_deref(),
+            Some("7.1.5")
+        );
+        assert_eq!(
+            parse_upgrade_dir("wordpress-7.2.1-partial-0-Zz9Yy8Xx").as_deref(),
+            Some("7.2.1")
+        );
+        assert_eq!(
+            parse_upgrade_dir("wordpress-7.3-RC1-new-bundled-q1w2e3r4").as_deref(),
+            Some("7.3-RC1")
+        );
+        assert_eq!(parse_upgrade_dir("akismet-5.6-abcd1234"), None);
+        assert_eq!(parse_upgrade_dir("index.php"), None);
+    }
+
+    #[test]
+    fn version_order() {
+        use std::cmp::Ordering::*;
+        assert_eq!(compare_versions("7.10", "7.9"), Greater);
+        assert_eq!(compare_versions("7.2", "7.2.1"), Less);
+    }
 
     #[test]
     fn version_php() {

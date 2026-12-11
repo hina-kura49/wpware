@@ -97,7 +97,14 @@ struct Entry {
 
 /// Where an expected hash comes from.
 enum Expect<'a> {
-    Core(&'a FileHashes),
+    /// A core path. During an interrupted update a file may legitimately match
+    /// either the installed version (`current`) or the one being installed (`target`).
+    Core {
+        current: Option<&'a FileHashes>,
+        target: Option<&'a FileHashes>,
+    },
+    /// A file of the release unpacked under `wp-content/upgrade/` by an update.
+    Bundle(&'a FileHashes),
     Plugin {
         slug: String,
         hashes: &'a FileHashes,
@@ -173,6 +180,8 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
     let core = wp::read_core_info(&root);
     let store = Store::new(opts.cache_dir.clone(), opts.offline);
     let mut core_manifest: Option<Manifest> = None;
+    let pending = wp::detect_pending_update(&root);
+    let mut target_manifest: Option<Manifest> = None;
     let mut plugin_manifests: BTreeMap<String, Manifest> = BTreeMap::new();
 
     if opts.no_checksums {
@@ -205,6 +214,27 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                     ),
                 )),
             },
+        }
+        if let (Some(c), Some(t)) = (&core, pending.as_ref().and_then(|p| p.target.as_ref()))
+            && t != &c.version
+        {
+            match store.core(t, &c.locale) {
+                Ok(m) => target_manifest = Some(m),
+                Err(e) => notes.push(l.pick(
+                    format!(
+                        "更新先の WordPress {t}（{}）の公式のチェックサムを取れなかったので、更新の途中のファイルは {} の一覧とだけ照合しています: {}",
+                        c.locale,
+                        c.version,
+                        unavailable(&e, l)
+                    ),
+                    format!(
+                        "Could not get official checksums for the update target WordPress {t} ({}), so files are only checked against {}: {}",
+                        c.locale,
+                        c.version,
+                        unavailable(&e, l)
+                    ),
+                )),
+            }
         }
         let mut unverified = Vec::new();
         for p in wp::find_plugins(&root) {
@@ -240,6 +270,13 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
             if path.starts_with("wp-content/") || present.contains(path.as_str()) {
                 continue;
             }
+            // Mid-update, files the new release dropped may already be gone.
+            if target_manifest
+                .as_ref()
+                .is_some_and(|t| !t.files.contains_key(path))
+            {
+                continue;
+            }
             findings.push(integrity(
                 l,
                 "core.missing",
@@ -257,7 +294,12 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
             ));
         }
         for e in &entries {
-            if is_core_scope(&e.rel) && !m.files.contains_key(&e.rel) {
+            if is_core_scope(&e.rel)
+                && !m.files.contains_key(&e.rel)
+                && !target_manifest
+                    .as_ref()
+                    .is_some_and(|t| t.files.contains_key(&e.rel))
+            {
                 let ver = core.as_ref().map_or("", |c| c.version.as_str());
                 findings.push(integrity(
                     l,
@@ -278,7 +320,26 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         }
     }
 
+    // The unpacked release is checked against the version it claims to be.
+    let bundle_prefix = pending
+        .as_ref()
+        .and_then(|p| p.bundle.as_ref())
+        .map(|b| format!("{b}/"));
+    let bundle_manifest = match (&target_manifest, &pending, &core) {
+        (Some(t), _, _) => Some(t),
+        (None, Some(p), Some(c)) if p.target.as_deref() == Some(c.version.as_str()) => {
+            core_manifest.as_ref()
+        }
+        _ => None,
+    };
+
     let expect = |rel: &str| -> Option<Expect<'_>> {
+        if let Some(inner) = bundle_prefix.as_deref().and_then(|b| rel.strip_prefix(b)) {
+            if inner.starts_with("wp-content/") {
+                return None;
+            }
+            return bundle_manifest?.files.get(inner).map(Expect::Bundle);
+        }
         if let Some(rest) = rel.strip_prefix("wp-content/plugins/") {
             let (slug, inner) = rest.split_once('/')?;
             let m = plugin_manifests.get(slug)?;
@@ -295,7 +356,12 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         if rel.starts_with("wp-content/") {
             return None;
         }
-        core_manifest.as_ref()?.files.get(rel).map(Expect::Core)
+        let current = core_manifest.as_ref().and_then(|m| m.files.get(rel));
+        let target = target_manifest.as_ref().and_then(|m| m.files.get(rel));
+        if current.is_none() && target.is_none() {
+            return None;
+        }
+        Some(Expect::Core { current, target })
     };
 
     // --- Stage 2+: per-file content checks ------------------------------------------
@@ -303,6 +369,10 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         findings: Vec<Finding>,
         official: bool,
         skipped: Option<Skipped>,
+        /// For core files: matched the installed version (`Current`) or the update target.
+        core_match: Option<CoreMatch>,
+        /// For files of an unpacked update release: whether they matched.
+        bundle_match: Option<bool>,
     }
 
     let results: Vec<FileResult> = entries
@@ -310,7 +380,13 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         .map_init(
             || sigs.scanner(l),
             |scanner, e| {
-                let mut out = FileResult { findings: Vec::new(), official: false, skipped: None };
+                let mut out = FileResult {
+                    findings: Vec::new(),
+                    official: false,
+                    skipped: None,
+                    core_match: None,
+                    bundle_match: None,
+                };
                 let data = match read_limited(&e.abs, opts.max_file_size) {
                     Ok(Some(d)) => d,
                     Ok(None) => {
@@ -336,16 +412,33 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
                     Some(exp) => {
                         let md5 = hex::encode(Md5::digest(&data));
                         let sha = hex::encode(Sha256::digest(&data));
-                        let (hashes, lenient) = match &exp {
-                            Expect::Core(h) => (*h, false),
-                            Expect::Plugin { hashes, lenient, .. } => (*hashes, *lenient),
+                        let matched = match &exp {
+                            Expect::Core { current, target } => {
+                                if current.is_some_and(|h| h.matches(&md5, &sha)) {
+                                    out.core_match = Some(CoreMatch::Current);
+                                    true
+                                } else if target.is_some_and(|h| h.matches(&md5, &sha)) {
+                                    out.core_match = Some(CoreMatch::Target);
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            Expect::Bundle(h) => {
+                                let ok = h.matches(&md5, &sha);
+                                out.bundle_match = Some(ok);
+                                ok
+                            }
+                            Expect::Plugin { hashes, lenient, .. } => {
+                                hashes.matches(&md5, &sha) || *lenient
+                            }
                         };
-                        if hashes.matches(&md5, &sha) || lenient {
+                        if matched {
                             out.official = true;
                             return out;
                         }
                         out.findings.push(match exp {
-                            Expect::Core(_) => integrity(
+                            Expect::Core { .. } | Expect::Bundle(_) => integrity(
                                 l,
                                 "core.modified",
                                 Severity::High,
@@ -412,10 +505,39 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         .collect();
 
     let mut files_official = 0;
+    let mut tally = UpdateTally::default();
     for r in results {
         files_official += usize::from(r.official);
+        match r.core_match {
+            Some(CoreMatch::Current) => tally.current += 1,
+            Some(CoreMatch::Target) => tally.target += 1,
+            None => {}
+        }
+        match r.bundle_match {
+            Some(true) => tally.bundle_ok += 1,
+            Some(false) => tally.bundle_bad += 1,
+            None => {}
+        }
         findings.extend(r.findings);
         skipped.extend(r.skipped);
+    }
+    if let Some(p) = &pending {
+        tally.bundle_expected = bundle_manifest.filter(|_| p.bundle.is_some()).map(|m| {
+            m.files
+                .keys()
+                .filter(|k| !k.starts_with("wp-content/"))
+                .count()
+        });
+        if let Some(f) = update_finding(
+            l,
+            &root,
+            p,
+            core.as_ref(),
+            target_manifest.is_some(),
+            &tally,
+        ) {
+            findings.push(f);
+        }
     }
     let (mut findings, suppressed) = match &opts.ignore {
         Some(list) => list.apply(findings),
@@ -637,6 +759,185 @@ fn capitalize(s: &str) -> String {
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CoreMatch {
+    Current,
+    Target,
+}
+
+#[derive(Debug, Default)]
+struct UpdateTally {
+    /// Core files matching the installed version.
+    current: usize,
+    /// Core files already replaced by the update target.
+    target: usize,
+    bundle_ok: usize,
+    bundle_bad: usize,
+    /// Core files in the target release (outside `wp-content/`).
+    bundle_expected: Option<usize>,
+}
+
+/// WordPress ignores `.maintenance` after ten minutes; younger ones mean "updating now".
+const MAINTENANCE_GRACE_SECS: i64 = 600;
+
+/// One finding that explains a half-finished core update, instead of hundreds of
+/// `core.modified` findings for files that already match the new release.
+fn update_finding(
+    l: Lang,
+    root: &Path,
+    p: &wp::PendingUpdate,
+    core: Option<&CoreInfo>,
+    have_target_manifest: bool,
+    t: &UpdateTally,
+) -> Option<Finding> {
+    let has_maintenance = root.join(".maintenance").is_file();
+    let current = core.map(|c| c.version.as_str());
+    let target = p.target.as_deref().filter(|t| Some(*t) != current);
+    // A leftover folder for the version that is already installed is just clutter.
+    if !has_maintenance && target.is_none() {
+        return None;
+    }
+    let path = if has_maintenance {
+        ".maintenance".to_owned()
+    } else {
+        p.bundle
+            .clone()
+            .unwrap_or_else(|| "wp-content/upgrade".into())
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let in_progress = p
+        .maintenance_since
+        .is_some_and(|s| now.saturating_sub(s) < MAINTENANCE_GRACE_SECS);
+    let since = p.maintenance_since.map(format_utc);
+
+    let mut ja = String::new();
+    let mut en = String::new();
+    match (current, target) {
+        (Some(c), Some(tv)) => {
+            ja += &format!("WordPress {c} から {tv} への更新");
+            en += &format!("A core update from WordPress {c} to {tv}");
+        }
+        (_, Some(tv)) => {
+            ja += &format!("WordPress {tv} への更新");
+            en += &format!("A core update to WordPress {tv}");
+        }
+        _ => {
+            ja += "WordPress 本体の更新";
+            en += "A core update";
+        }
+    }
+    match &since {
+        Some(s) => {
+            ja += &format!("が {s} に始まり、");
+            en += &format!(" started at {s} and ");
+        }
+        None => {
+            ja += "が始まり、";
+            en += " was started and ";
+        }
+    }
+    if in_progress {
+        ja += "まだ 10 分たっていません。今まさに更新中かもしれません。";
+        en += "less than ten minutes have passed, so it may still be running.";
+    } else {
+        ja += "終わっていません。";
+        en += "never finished.";
+    }
+    if let (Some(c), Some(tv)) = (current, target)
+        && have_target_manifest
+    {
+        ja += &format!(
+            "本体のファイルのうち {} 個はすでに {tv}、{} 個は {c} のままです（どちらとも一致しないファイルは別に報告しています）。",
+            t.target, t.current
+        );
+        en += &format!(
+            " {} core files are already {tv} and {} are still {c} (files matching neither are reported separately).",
+            t.target, t.current
+        );
+    }
+    ja += "古い版と新しい版のファイルが混ざると、サイトが「Fatal error」で表示されなくなることがあります。改ざんではありません。";
+    en += " A mix of old and new files can make the site fail with a fatal error. This is not tampering.";
+    if let (Some(b), Some(expected)) = (&p.bundle, t.bundle_expected) {
+        ja += &format!(
+            "更新用のファイル（{b}）は、本体の {expected} 個のうち {} 個が公式の {} と一致しました",
+            t.bundle_ok,
+            target.or(current).unwrap_or("?")
+        );
+        en += &format!(
+            " The unpacked release ({b}) has {} of {expected} core files matching the official {}",
+            t.bundle_ok,
+            target.or(current).unwrap_or("?")
+        );
+        if t.bundle_bad > 0 {
+            ja += &format!("（一致しないものが {} 個あります）。", t.bundle_bad);
+            en += &format!(" ({} do not match).", t.bundle_bad);
+        } else {
+            ja += "。";
+            en += ".";
+        }
+    }
+
+    let bundle_complete = t
+        .bundle_expected
+        .is_some_and(|e| e > 0 && t.bundle_ok == e && t.bundle_bad == 0);
+    let next = if in_progress {
+        (
+            "数分待ってからもう一度検査してください。10 分を過ぎても .maintenance が残るなら、更新が止まっています。",
+            "Wait a few minutes and scan again. If .maintenance is still there after ten minutes, the update has stalled.",
+        )
+    } else if bundle_complete {
+        (
+            "バックアップを取ってから、更新用のファイルを wp-content と wp-config.php を除いて本体に上書きし、.maintenance を消して、データベースを更新してください（wp core update-db か、管理画面の案内）。",
+            "Take a backup, then copy the unpacked release over the site except wp-content and wp-config.php, delete .maintenance and upgrade the database (wp core update-db, or follow the prompt in the dashboard).",
+        )
+    } else {
+        (
+            "バックアップを取ってから、WordPress を目的の版で入れ直し（wp-content と wp-config.php は残す）、.maintenance を消して、データベースを更新してください。直前のバックアップから戻す方法もあります。",
+            "Take a backup, reinstall WordPress at the intended version (keep wp-content and wp-config.php), delete .maintenance and upgrade the database. Restoring the last good backup also works.",
+        )
+    };
+
+    Some(integrity(
+        l,
+        "core.update_interrupted",
+        if in_progress {
+            Severity::Info
+        } else {
+            Severity::Medium
+        },
+        &path,
+        (
+            "WordPress 本体の更新が途中で止まっている",
+            "WordPress core update did not finish",
+        ),
+        (ja, en),
+        next,
+    ))
+}
+
+/// `2026-12-09 00:52 UTC` from a Unix time, without a date library.
+fn format_utc(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Howard Hinnant's civil-from-days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        rem / 3600,
+        rem % 3600 / 60
+    )
+}
+
 fn integrity(
     l: Lang,
     rule_id: &str,
@@ -728,5 +1029,12 @@ mod tests {
         assert!(!is_core_scope("wp-config.php"));
         assert!(!is_core_scope("wp-content/plugins/a.php"));
         assert!(!is_core_scope(".htaccess"));
+    }
+
+    #[test]
+    fn utc_format() {
+        assert_eq!(format_utc(0), "1970-01-01 00:00 UTC");
+        assert_eq!(format_utc(1_796_777_521), "2026-12-09 00:52 UTC");
+        assert_eq!(format_utc(951_782_400), "2000-02-29 00:00 UTC");
     }
 }
