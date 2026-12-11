@@ -17,6 +17,7 @@ flate2.workspace = true
 globset.workspace = true
 hex.workspace = true
 md-5.workspace = true
+mysql.workspace = true
 rayon.workspace = true
 regex.workspace = true
 serde.workspace = true

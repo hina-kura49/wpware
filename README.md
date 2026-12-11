@@ -203,6 +203,31 @@ reason = "Installed by the hosting provider"    # required
 - Silenced findings are not lost. The text report shows how many there were, and `--json` lists them under `suppressed`.
 - **Keep the ignore file outside the site.** WPware never loads one from the scanned folder on its own, and it warns if you pass one that lives there, because an attacker who can write to the site could use it to hide their files.
 
+### Database checks
+
+Some compromises live in the database rather than in files. `wpware db` reads the connection settings from `wp-config.php` (without running it), opens a **read-only transaction** and runs SELECT statements only.
+
+```sh
+wpware db /var/www/html --lang en
+wpware db /var/www/html --days 7 --fail-on high --json -o db.json
+```
+
+| ID | Severity | What |
+|---|---|---|
+| `db.option_php_payload` | high | An option holds `eval` combined with a decoder; the decoded payload is shown. |
+| `db.option_obfuscated_script` | high | An option (widgets, theme settings) holds an obfuscated script. |
+| `db.post_obfuscated_script` | high | A published post contains a script using `eval`, `atob`, `fromCharCode`, `document.write`, … |
+| `db.post_hidden_iframe` | high | A published post contains a zero-sized or hidden iframe. |
+| `db.admin_recent` | high | An administrator registered within `--days` (default 30). |
+| `db.siteurl_mismatch` | medium | `siteurl` and `home` point to different hosts. |
+| `db.post_external_script` | medium | A published post loads a script from another domain. |
+| `db.active_plugin_missing` | low | An active plugin's file does not exist. |
+| `db.admins` / `db.users_recent` | info | The list of administrators, and recently registered users. |
+
+- Settings must be literal strings in `wp-config.php`. If the password comes from the environment, set `WPWARE_DB_PASSWORD`. Use `--config` for a `wp-config.php` elsewhere.
+- `DB_HOST` may be `host`, `host:port` or `host:/path/to/socket`; `localhost` uses the usual local socket, like PHP.
+- The connection is not encrypted, so run it on the server itself (or over an SSH tunnel). The password never appears in the output.
+
 ### Reporting only what is new
 
 For repeated scans, keep a baseline outside the site. The first run writes it; later runs hide findings it already had and report PHP and server-config files (`.htaccess`, `.user.ini`, `php.ini`, `web.config`) that were added, modified or removed since then.

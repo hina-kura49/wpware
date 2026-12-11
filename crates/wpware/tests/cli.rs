@@ -717,3 +717,32 @@ fn baseline_text_report_and_bad_file() {
     let (_, code) = text(&[]);
     assert_eq!(code, 1);
 }
+
+#[test]
+fn db_without_wp_config_is_an_error() {
+    let site = tempfile::tempdir().unwrap();
+    Command::cargo_bin("wpware")
+        .unwrap()
+        .args(["db", "--lang", "en"])
+        .arg(site.path())
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("cannot read"));
+}
+
+#[test]
+fn db_with_non_literal_settings_explains_why() {
+    let site = tempfile::tempdir().unwrap();
+    write(
+        site.path(),
+        "wp-config.php",
+        b"<?php define('DB_NAME', getenv('DB_NAME')); define('DB_USER', getenv('DB_USER'));",
+    );
+    Command::cargo_bin("wpware")
+        .unwrap()
+        .args(["db", "--lang", "en"])
+        .arg(site.path())
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("must be literal strings"));
+}
