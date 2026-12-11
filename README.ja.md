@@ -129,6 +129,12 @@ WordPress が乗っ取られたとき、最初に知りたいのは「どのフ�
 | `config.conditional_redirect` | 高 | 検索エンジンやスマートフォンから来た人だけを、外のサイトへ転送する設定 |
 | `heuristic.obfuscation` | 低〜中 | 統計で見た、難読化されたコードの特徴 |
 | `deobf.layers` | 中〜重大 | ほどくことができた、隠されたコード |
+| `hardening.config_backup` | 中 | 拡張子が `.php` でない `wp-config.php` の控えがある（中身がそのまま送られる） |
+| `hardening.display_errors` | 低 | `.user.ini`・`php.ini`・`.htaccess` で `display_errors` がオン |
+| `hardening.wp_debug_display` | 低 | `WP_DEBUG` がオンで、`WP_DEBUG_DISPLAY` をオフにしていない |
+| `hardening.config_world_readable` | 低 | `wp-config.php` をほかのユーザーも読める（Unix） |
+| `hardening.exposed_backup` | 低 | データベースの書き出しやサイトのバックアップが公開の場所にあり、`.htaccess` で守られていない |
+| `hardening.file_edit_allowed` | 参考 | `DISALLOW_FILE_EDIT` が無く、管理画面のエディターで PHP を書き換えられる |
 
 ## 詳しい使い方
 
