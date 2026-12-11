@@ -9,6 +9,7 @@ pub mod checksums;
 pub mod db;
 pub mod deobf;
 pub mod finding;
+pub mod hardening;
 pub mod heuristics;
 pub mod ignore;
 pub mod locations;

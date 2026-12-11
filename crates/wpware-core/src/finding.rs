@@ -109,6 +109,8 @@ pub enum Category {
     Scan,
     /// Something suspicious in the WordPress database (`wpware db`).
     Database,
+    /// Not malicious, but a setting that makes attacks easier or leaks secrets.
+    Hardening,
 }
 
 /// One suspicious thing found during a scan.

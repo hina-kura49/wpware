@@ -556,6 +556,8 @@ pub fn scan(root: &Path, opts: &Options) -> anyhow::Result<Report> {
         skipped.extend(r.skipped);
         files.extend(r.record);
     }
+    let rels: Vec<String> = entries.iter().map(|e| e.rel.clone()).collect();
+    findings.extend(crate::hardening::check_site(&root, &rels, l));
     if let Some(p) = &pending {
         tally.bundle_expected = bundle_manifest.filter(|_| p.bundle.is_some()).map(|m| {
             m.files
@@ -615,6 +617,7 @@ fn content_checks(
     skipped: &mut Option<Skipped>,
 ) {
     findings.extend(locations::check(rel, data, l));
+    findings.extend(crate::hardening::check_file(rel, data, l));
 
     let line_at = |offset: usize| {
         data[..offset.min(data.len())]

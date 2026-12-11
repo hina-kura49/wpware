@@ -68,17 +68,60 @@ fn unescape_php(s: &str) -> String {
     out
 }
 
-/// Strip PHP comments so a commented-out `define()` is not picked up.
-fn strip_comments(src: &str) -> String {
-    static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/").unwrap());
-    static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*(//|#).*$").unwrap());
-    LINE.replace_all(&BLOCK.replace_all(src, ""), "")
-        .into_owned()
+/// Strip PHP comments (`//`, `#`, `/* */`) outside string literals, so a
+/// commented-out `define()` is not picked up and a password containing `#` is kept.
+pub(crate) fn strip_php_comments(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            out.push(c);
+            if c == '\\' {
+                if let Some(n) = chars.next() {
+                    out.push(n);
+                }
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => {
+                quote = Some(c);
+                out.push(c);
+            }
+            '#' => skip_line(&mut chars, &mut out),
+            '/' if chars.peek() == Some(&'/') => skip_line(&mut chars, &mut out),
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = '\0';
+                for n in chars.by_ref() {
+                    if prev == '*' && n == '/' {
+                        break;
+                    }
+                    prev = n;
+                }
+                out.push(' ');
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn skip_line(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut String) {
+    for n in chars.by_ref() {
+        if n == '\n' {
+            out.push('\n');
+            break;
+        }
+    }
 }
 
 /// Read DB settings from the source of `wp-config.php` (literal values only).
 pub fn parse_wp_config(src: &str) -> Result<DbConfig, String> {
-    let src = strip_comments(src);
+    let src = strip_php_comments(src);
     let get = |key: &str| -> Option<String> {
         DEFINE_RE
             .captures_iter(&src)
@@ -693,7 +736,7 @@ mod tests {
 // define( 'DB_NAME', 'commented_out' );
 define( 'DB_NAME', 'site_db' );
 define('DB_USER', "site_user");
-define( 'DB_PASSWORD', 'p\'a"ss' );
+define( 'DB_PASSWORD', 'p\'a"s#s //x' ); # trailing comment
 /* define( 'DB_HOST', 'old-host' ); */
 define( 'DB_HOST', 'localhost:/tmp/my.sock' );
 $table_prefix = 'wp7_';
@@ -701,7 +744,7 @@ $table_prefix = 'wp7_';
         let c = parse_wp_config(src).unwrap();
         assert_eq!(c.name, "site_db");
         assert_eq!(c.user, "site_user");
-        assert_eq!(c.password, "p'a\"ss");
+        assert_eq!(c.password, "p'a\"s#s //x");
         assert_eq!(c.host, "localhost:/tmp/my.sock");
         assert_eq!(c.prefix, "wp7_");
         assert!(!format!("{c:?}").contains("p'a"));

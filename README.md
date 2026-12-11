@@ -125,6 +125,12 @@ When a WordPress site is compromised, the first question is *"which files did th
 | `config.conditional_redirect` | high | A redirect to another site that only applies to search-engine referrers or mobile user agents. |
 | `heuristic.obfuscation` | low–medium | High entropy, very long lines or long unbroken strings. |
 | `deobf.layers` | medium–critical | Hidden code that the deobfuscator could unwrap. |
+| `hardening.config_backup` | medium | A copy of `wp-config.php` without a `.php` extension (served as plain text). |
+| `hardening.display_errors` | low | `display_errors` is on in `.user.ini`, `php.ini` or `.htaccess`. |
+| `hardening.wp_debug_display` | low | `WP_DEBUG` is on and `WP_DEBUG_DISPLAY` is not off. |
+| `hardening.config_world_readable` | low | `wp-config.php` is readable by other users (Unix). |
+| `hardening.exposed_backup` | low | A database dump or site backup in the web root, not protected by `.htaccess`. |
+| `hardening.file_edit_allowed` | info | `DISALLOW_FILE_EDIT` is not set, so the dashboard editors can change PHP. |
 
 ## Reference
 

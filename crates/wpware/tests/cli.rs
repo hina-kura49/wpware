@@ -175,7 +175,14 @@ fn full_scan_finds_everything() {
     assert!(rule_ids_for(&v, "wp-content/plugins/fixture-plugin/fixture-plugin.php").is_empty());
     assert!(rule_ids_for(&v, "wp-content/themes/plain/functions.php").is_empty());
     assert!(rule_ids_for(&v, "wp-login.php").is_empty());
-    assert!(rule_ids_for(&v, "wp-config.php").is_empty());
+    // wp-config.php only gets hardening advice (file editor on, world-readable on Unix).
+    assert!(
+        rule_ids_for(&v, "wp-config.php")
+            .iter()
+            .all(|id| id.starts_with("hardening.")),
+        "{:?}",
+        rule_ids_for(&v, "wp-config.php")
+    );
     // Core manifest entries under wp-content/ are not reported as missing.
     assert!(rule_ids_for(&v, "wp-content/plugins/akismet/akismet.php").is_empty());
 
